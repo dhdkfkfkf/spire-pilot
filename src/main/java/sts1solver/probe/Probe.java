@@ -7307,6 +7307,137 @@ public final class Probe {
             }
         });
 
+        Probe.core("S319 字修 丛: the top 3 of the draw pile, the pick lands in hand, same type copies",
+                new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    if (sts1solver.mirror.ModStatics.resolve("zixiu.cards.Thicket") == null) {
+                        Probe.check(true, "zixiu has no 丛 on this install (skipped)",
+                                "run with -Mods zixiu,stslib");
+                        return;
+                    }
+                    Object zixiuEnum = Class.forName("zixiu.character.ZixiuEnums")
+                            .getField("ZIXIU").get(null);
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9319L;
+                    spec.maxHealth = 80;
+                    spec.ascension = 0;
+                    spec.playerClass = "zixiu.character.ZixiuCharacter";
+                    spec.playerClassEnum =
+                            (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass) zixiuEnum;
+                    // All-attack deck: the top 3 of the draw pile are attacks, so the pick matches the
+                    // attack played just before 丛 and the copy branch has to fire.
+                    spec.deck = new String[]{"Strike_R", "Strike_R", "Strike_R", "Strike_R",
+                            "Strike_R", "Strike_R", "Strike_R", "Strike_R", "Strike_R", "Strike_R"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+
+                    com.megacrit.cardcrawl.characters.AbstractPlayer p = AbstractDungeon.player;
+                    AbstractCard thicket = (AbstractCard) Class.forName("zixiu.cards.Thicket")
+                            .newInstance();
+                    p.hand.group.add(thicket);
+                    p.hand.refreshHandLayout();
+
+                    World w = World.captureLive();
+                    boolean installed = false;
+                    try {
+                        w.install();
+                        installed = true;
+                        Driver.begin();
+                        // AFTER install: the sandbox player's piles.
+                        p = AbstractDungeon.player;
+                        AbstractCard sandboxThicket = null;
+                        AbstractCard strike = null;
+                        for (int i = 0; i < p.hand.group.size(); i++) {
+                            AbstractCard c = p.hand.group.get(i);
+                            if ("zixiu:Thicket".equals(c.cardID)) {
+                                sandboxThicket = c;
+                            } else if ("Strike_R".equals(c.cardID) && strike == null) {
+                                strike = c;
+                            }
+                        }
+                        Probe.check(sandboxThicket != null, "S319 丛 is in the sandbox hand", "");
+                        if (sandboxThicket == null || strike == null) {
+                            return;
+                        }
+                        // Previous card type = ATTACK, so a picked attack copies.
+                        Driver.play(strike, AbstractDungeon.getMonsters().monsters.get(0), 0);
+                        Driver.drain(4000, 800L);
+                        int drawBefore = p.drawPile.size();
+                        int exhaustBefore = p.exhaustPile.size();
+                        Driver.play(sandboxThicket, null, 0);
+                        Probe.check(Driver.selectionKind() == Driver.SelectionKind.GRID,
+                                "S319 丛 opens a GRID over a temporary group",
+                                "kind=" + Driver.selectionKind() + " candidates="
+                                        + Driver.namesOf(Driver.selectionCandidates()));
+                        List<AbstractCard> offers = Driver.selectionCandidates();
+                        Probe.check(offers.size() == 3,
+                                "S319 the grid shows the top 3 of the draw pile",
+                                "offers=" + Driver.namesOf(offers) + " drawPile=" + drawBefore);
+                        boolean allAttack = !offers.isEmpty();
+                        for (int i = 0; i < offers.size(); i++) {
+                            if (offers.get(i).type
+                                    != AbstractCard.CardType.ATTACK) {
+                                allAttack = false;
+                            }
+                        }
+                        Probe.check(allAttack, "S319 every offer is an attack (the copy branch applies)",
+                                "offers=" + Driver.namesOf(offers));
+                        List<Action> answers = Legal.selectionActions();
+                        Action pick = null;
+                        for (int i = 0; i < answers.size(); i++) {
+                            if (answers.get(i).choice != null && !answers.get(i).choice.isEmpty()) {
+                                pick = answers.get(i);
+                                break;
+                            }
+                        }
+                        Probe.check(pick != null, "S319 the temp group is enumerated as a branch",
+                                "answers=" + answers.size());
+                        if (pick != null) {
+                            // 丛 has already left the hand (it is a played card); count from here, so
+                            // the assertion is about what the pick delivers, not about the play.
+                            int handAtPick = p.hand.size();
+                            Legal.apply(pick);
+                            Driver.drain(4000, 1500L);
+                            Probe.check(p.hand.size() == handAtPick + 2,
+                                    "S319 the pick AND its same-type copy land in the hand",
+                                    "hand " + handAtPick + " -> " + p.hand.size()
+                                            + " (expected +2) hand=" + Driver.namesOf(p.hand.group));
+                            Probe.check(p.drawPile.size() == drawBefore - 1,
+                                    "S319 only the picked card leaves the draw pile",
+                                    "draw " + drawBefore + " -> " + p.drawPile.size());
+                            Probe.check(p.exhaustPile.size() == exhaustBefore + 1
+                                            && p.exhaustPile.getTopCard() != null
+                                            && "zixiu:Thicket".equals(
+                                            p.exhaustPile.getTopCard().cardID),
+                                    "S319 丛 itself exhausts",
+                                    "exhaust " + exhaustBefore + " -> " + p.exhaustPile.size()
+                                            + " top=" + (p.exhaustPile.getTopCard() == null ? "-"
+                                            : p.exhaustPile.getTopCard().cardID));
+                        }
+                    } finally {
+                        if (installed) {
+                            try {
+                                w.uninstall();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    Probe.check(false, "S319 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { AbstractDungeon.closeCurrentScreen(); } catch (Throwable ignored) {}
+                    try { Gameplay.reset(); } catch (Throwable ignored) {}
+                    try { Driver.end(); } catch (Throwable ignored) {}
+                    try { World.forceRestore(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+
         Probe.core("S100 m16202-4: the panel shows card and potion NAMES, not engine ids",
                 new Runnable(){
             @Override
