@@ -7628,6 +7628,169 @@ public final class Probe {
             }
         });
 
+        Probe.core("S322 觉醒者 LIVE: the rebirth completes without any sandbox installed",
+                new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    if (sts1solver.mirror.ModStatics.resolve(
+                            "com.megacrit.cardcrawl.monsters.beyond.AwakenedOne") == null) {
+                        Probe.check(true, "the Awakened One is not reachable here (skipped)", "");
+                        return;
+                    }
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9322L;
+                    spec.maxHealth = 80;
+                    spec.ascension = 0;
+                    spec.playerClass = "zixiu.character.ZixiuCharacter";
+                    Object zixiuEnum = Class.forName("zixiu.character.ZixiuEnums")
+                            .getField("ZIXIU").get(null);
+                    spec.playerClassEnum =
+                            (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass) zixiuEnum;
+                    spec.deck = new String[]{"Strike_R", "Defend_R"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.beyond.AwakenedOne",
+                            "com.megacrit.cardcrawl.monsters.exordium.Cultist",
+                            "com.megacrit.cardcrawl.monsters.exordium.Cultist"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+
+                    // NO World here on purpose: this is the live game's own action manager, the path
+                    // a played fight takes. The sandbox gates cannot see a live-only breakage.
+                    com.megacrit.cardcrawl.characters.AbstractPlayer p = AbstractDungeon.player;
+                    java.util.List<com.megacrit.cardcrawl.monsters.AbstractMonster> ms =
+                            AbstractDungeon.getMonsters().monsters;
+                    com.megacrit.cardcrawl.monsters.AbstractMonster boss = ms.get(0);
+                    for (int i = 0; i < ms.size(); i++) {
+                        com.megacrit.cardcrawl.monsters.AbstractMonster m = ms.get(i);
+                        if (m != null && m.currentHealth > 0) {
+                            AbstractDungeon.actionManager.addToBottom(
+                                    new com.megacrit.cardcrawl.actions.common.DamageAction(m,
+                                            new com.megacrit.cardcrawl.cards.DamageInfo(p,
+                                                    m.currentHealth + 50,
+                                                    com.megacrit.cardcrawl.cards.DamageInfo
+                                                            .DamageType.NORMAL),
+                                            com.megacrit.cardcrawl.actions.AbstractGameAction
+                                                    .AttackEffect.BLUNT_HEAVY));
+                        }
+                    }
+                    Driver.drain(4000, 3000L);
+                    Probe.check(boss.halfDead && boss.currentHealth == 0,
+                            "S322 LIVE: phase 1 dies into halfDead",
+                            "halfDead=" + boss.halfDead + " hp=" + boss.currentHealth);
+                    Probe.check(AbstractDungeon.getCurrRoom().cannotLose,
+                            "S322 LIVE: the room is cannotLose", "");
+                    int turnBefore = com.megacrit.cardcrawl.actions.GameActionManager.turn;
+                    Driver.endTurn();
+                    Driver.drain(4000, 6000L);
+                    Probe.check(com.megacrit.cardcrawl.actions.GameActionManager.turn > turnBefore,
+                            "S322 LIVE: the turn advanced",
+                            "turn " + turnBefore + " -> "
+                                    + com.megacrit.cardcrawl.actions.GameActionManager.turn);
+                    Probe.check(!boss.halfDead && boss.currentHealth > 0,
+                            "S322 LIVE: the boss revives on the live action manager",
+                            "halfDead=" + boss.halfDead + " hp=" + boss.currentHealth
+                                    + "/" + boss.maxHealth);
+                    Probe.check(!AbstractDungeon.getCurrRoom().cannotLose,
+                            "S322 LIVE: the room can lose again", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S322 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { AbstractDungeon.closeCurrentScreen(); } catch (Throwable ignored) {}
+                    try { Gameplay.reset(); } catch (Throwable ignored) {}
+                    try { Driver.end(); } catch (Throwable ignored) {}
+                    try { World.forceRestore(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+
+        Probe.core("S323 觉醒者 LIVE: the whole room at 0 still brings the boss back",
+                new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    if (sts1solver.mirror.ModStatics.resolve(
+                            "com.megacrit.cardcrawl.monsters.beyond.AwakenedOne") == null) {
+                        Probe.check(true, "the Awakened One is not reachable here (skipped)", "");
+                        return;
+                    }
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9323L;
+                    spec.maxHealth = 80;
+                    spec.ascension = 0;
+                    spec.playerClass = "zixiu.character.ZixiuCharacter";
+                    Object zixiuEnum = Class.forName("zixiu.character.ZixiuEnums")
+                            .getField("ZIXIU").get(null);
+                    spec.playerClassEnum =
+                            (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass) zixiuEnum;
+                    spec.deck = new String[]{"Strike_R", "Defend_R"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.beyond.AwakenedOne",
+                            "com.megacrit.cardcrawl.monsters.exordium.Cultist",
+                            "com.megacrit.cardcrawl.monsters.exordium.Cultist"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+
+                    com.megacrit.cardcrawl.characters.AbstractPlayer p = AbstractDungeon.player;
+                    java.util.List<com.megacrit.cardcrawl.monsters.AbstractMonster> ms =
+                            AbstractDungeon.getMonsters().monsters;
+                    com.megacrit.cardcrawl.monsters.AbstractMonster boss = ms.get(0);
+                    for (int i = 0; i < ms.size(); i++) {
+                        com.megacrit.cardcrawl.monsters.AbstractMonster m = ms.get(i);
+                        if (m != null && m.currentHealth > 0) {
+                            AbstractDungeon.actionManager.addToBottom(
+                                    new com.megacrit.cardcrawl.actions.common.DamageAction(m,
+                                            new com.megacrit.cardcrawl.cards.DamageInfo(p,
+                                                    m.currentHealth + 99,
+                                                    com.megacrit.cardcrawl.cards.DamageInfo
+                                                            .DamageType.NORMAL),
+                                            com.megacrit.cardcrawl.actions.AbstractGameAction
+                                                    .AttackEffect.BLUNT_HEAVY));
+                        }
+                    }
+                    Driver.drain(4000, 4000L);
+                    StringBuilder room = new StringBuilder();
+                    boolean allDown = true;
+                    for (int i = 0; i < ms.size(); i++) {
+                        com.megacrit.cardcrawl.monsters.AbstractMonster m = ms.get(i);
+                        if (m != null) {
+                            room.append(m.id).append(':').append(m.currentHealth)
+                                    .append(m.halfDead ? "h" : "").append(' ');
+                            if (m.currentHealth > 0) {
+                                allDown = false;
+                            }
+                        }
+                    }
+                    Probe.check(boss.halfDead, "S323 LIVE: the boss is halfDead", room.toString());
+                    Probe.check(allDown, "S323 LIVE: every monster is at 0", room.toString());
+                    Probe.check(AbstractDungeon.getCurrRoom().cannotLose,
+                            "S323 LIVE: the room is cannotLose", "");
+                    int turnBefore = com.megacrit.cardcrawl.actions.GameActionManager.turn;
+                    Driver.endTurn();
+                    Driver.drain(4000, 6000L);
+                    Probe.check(com.megacrit.cardcrawl.actions.GameActionManager.turn > turnBefore,
+                            "S323 LIVE: the turn advanced",
+                            "turn " + turnBefore + " -> "
+                                    + com.megacrit.cardcrawl.actions.GameActionManager.turn);
+                    Probe.check(!boss.halfDead && boss.currentHealth > 0,
+                            "S323 LIVE: the boss revives even with the room empty",
+                            "halfDead=" + boss.halfDead + " hp=" + boss.currentHealth
+                                    + "/" + boss.maxHealth + " room=" + room);
+                    Probe.check(!AbstractDungeon.getCurrRoom().cannotLose,
+                            "S323 LIVE: the room can lose again", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S323 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { AbstractDungeon.closeCurrentScreen(); } catch (Throwable ignored) {}
+                    try { Gameplay.reset(); } catch (Throwable ignored) {}
+                    try { Driver.end(); } catch (Throwable ignored) {}
+                    try { World.forceRestore(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+
         Probe.core("S100 m16202-4: the panel shows card and potion NAMES, not engine ids",
                 new Runnable(){
             @Override
