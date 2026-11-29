@@ -7438,6 +7438,196 @@ public final class Probe {
             }
         });
 
+        Probe.core("S320 觉醒者: phase 1 dies into halfDead and the next enemy turn brings it back",
+                new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    if (sts1solver.mirror.ModStatics.resolve(
+                            "com.megacrit.cardcrawl.monsters.beyond.AwakenedOne") == null) {
+                        Probe.check(true, "the Awakened One is not reachable here (skipped)", "");
+                        return;
+                    }
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9320L;
+                    spec.maxHealth = 80;
+                    spec.ascension = 0;
+                    spec.playerClass = "zixiu.character.ZixiuCharacter";
+                    Object zixiuEnum = Class.forName("zixiu.character.ZixiuEnums")
+                            .getField("ZIXIU").get(null);
+                    spec.playerClassEnum =
+                            (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass) zixiuEnum;
+                    spec.deck = new String[]{"Strike_R", "Defend_R"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.beyond.AwakenedOne"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+
+                    World w = World.captureLive();
+                    boolean installed = false;
+                    try {
+                        w.install();
+                        installed = true;
+                        Driver.begin();
+                        com.megacrit.cardcrawl.characters.AbstractPlayer p = AbstractDungeon.player;
+                        java.util.List<com.megacrit.cardcrawl.monsters.AbstractMonster> ms =
+                                AbstractDungeon.getMonsters().monsters;
+                        com.megacrit.cardcrawl.monsters.AbstractMonster boss =
+                                ms.isEmpty() ? null : ms.get(0);
+                        if (boss == null) {
+                            Probe.check(false, "S320 the boss is in the sandbox", "no monsters");
+                            return;
+                        }
+                        int max = boss.maxHealth;
+                        Probe.check(boss.currentHealth > 0 && max > 0,
+                                "S320 the boss starts alive",
+                                "hp=" + boss.currentHealth + "/" + max);
+                        Probe.check(Driver.selectionKind() == Driver.SelectionKind.NONE,
+                                "S320 no screen is open", "");
+                        boss.damage(new com.megacrit.cardcrawl.cards.DamageInfo(p,
+                                boss.currentHealth + 50,
+                                com.megacrit.cardcrawl.cards.DamageInfo.DamageType.NORMAL));
+                        Driver.drain(4000, 2000L);
+                        Probe.check(boss.halfDead && boss.currentHealth == 0,
+                                "S320 phase 1 dies into halfDead at 0 HP",
+                                "halfDead=" + boss.halfDead + " hp=" + boss.currentHealth);
+                        Probe.check(AbstractDungeon.getCurrRoom().cannotLose,
+                                "S320 the room is cannotLose while it is down",
+                                "cannotLose=" + AbstractDungeon.getCurrRoom().cannotLose);
+                        Probe.check(!Driver.combatOver(),
+                                "S320 the fight is NOT treated as over", "");
+                        // The rebirth is a MOVE (takeTurn -> ChangeStateAction REBIRTH), so the boss
+                        // has to act. If the sandbox skips halfDead monsters, it never comes back.
+                        Driver.endTurn();
+                        Driver.drain(4000, 4000L);
+                        Probe.check(com.megacrit.cardcrawl.actions.GameActionManager.turn > 1,
+                                "S320 the turn advanced", "turn="
+                                        + com.megacrit.cardcrawl.actions.GameActionManager.turn);
+                        Probe.check(!boss.halfDead && boss.currentHealth > 0,
+                                "S320 the boss revives at full HP on its next turn",
+                                "halfDead=" + boss.halfDead + " hp=" + boss.currentHealth
+                                        + "/" + boss.maxHealth);
+                        Probe.check(!AbstractDungeon.getCurrRoom().cannotLose,
+                                "S320 the room can lose again after the rebirth",
+                                "cannotLose=" + AbstractDungeon.getCurrRoom().cannotLose);
+                    } finally {
+                        if (installed) {
+                            try {
+                                w.uninstall();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    Probe.check(false, "S320 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { AbstractDungeon.closeCurrentScreen(); } catch (Throwable ignored) {}
+                    try { Gameplay.reset(); } catch (Throwable ignored) {}
+                    try { Driver.end(); } catch (Throwable ignored) {}
+                    try { World.forceRestore(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+
+        Probe.core("S321 觉醒者 with its two 邪教徒: a queued kill still brings the boss back",
+                new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    if (sts1solver.mirror.ModStatics.resolve(
+                            "com.megacrit.cardcrawl.monsters.beyond.AwakenedOne") == null) {
+                        Probe.check(true, "the Awakened One is not reachable here (skipped)", "");
+                        return;
+                    }
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9321L;
+                    spec.maxHealth = 80;
+                    spec.ascension = 0;
+                    spec.playerClass = "zixiu.character.ZixiuCharacter";
+                    Object zixiuEnum = Class.forName("zixiu.character.ZixiuEnums")
+                            .getField("ZIXIU").get(null);
+                    spec.playerClassEnum =
+                            (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass) zixiuEnum;
+                    spec.deck = new String[]{"Strike_R", "Defend_R"};
+                    // The fight the report came from: the boss and two Cultists in the same room.
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.beyond.AwakenedOne",
+                            "com.megacrit.cardcrawl.monsters.exordium.Cultist",
+                            "com.megacrit.cardcrawl.monsters.exordium.Cultist"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+
+                    World w = World.captureLive();
+                    boolean installed = false;
+                    try {
+                        w.install();
+                        installed = true;
+                        Driver.begin();
+                        com.megacrit.cardcrawl.characters.AbstractPlayer p = AbstractDungeon.player;
+                        java.util.List<com.megacrit.cardcrawl.monsters.AbstractMonster> ms =
+                                AbstractDungeon.getMonsters().monsters;
+                        com.megacrit.cardcrawl.monsters.AbstractMonster boss = ms.get(0);
+                        int alive0 = 0;
+                        for (int i = 0; i < ms.size(); i++) {
+                            if (ms.get(i) != null && !ms.get(i).halfDead
+                                    && ms.get(i).currentHealth > 0) {
+                                ++alive0;
+                            }
+                        }
+                        Probe.check(alive0 == 3,
+                                "S321 the boss and both 邪教徒 start alive", "alive=" + alive0);
+                        // Kill phase 1 the way a card does: a DamageAction in the queue -- and take the
+                        // two 邪教徒 down in the same turn, which is what the report's fight looked
+                        // like (all three at 0 when the boss should have come back).
+                        for (int i = 0; i < ms.size(); i++) {
+                            com.megacrit.cardcrawl.monsters.AbstractMonster m = ms.get(i);
+                            if (m != null && m.currentHealth > 0) {
+                                AbstractDungeon.actionManager.addToBottom(
+                                        new com.megacrit.cardcrawl.actions.common.DamageAction(m,
+                                                new com.megacrit.cardcrawl.cards.DamageInfo(p,
+                                                        m.currentHealth + 50,
+                                                        com.megacrit.cardcrawl.cards.DamageInfo
+                                                                .DamageType.NORMAL),
+                                                com.megacrit.cardcrawl.actions.AbstractGameAction
+                                                        .AttackEffect.BLUNT_HEAVY));
+                            }
+                        }
+                        Driver.drain(4000, 2000L);
+                        Probe.check(boss.halfDead && boss.currentHealth == 0,
+                                "S321 the queued kill lands in halfDead",
+                                "halfDead=" + boss.halfDead + " hp=" + boss.currentHealth);
+                        Probe.check(!Driver.combatOver(),
+                                "S321 the fight stays open while the boss is down", "");
+                        Driver.endTurn();
+                        Driver.drain(4000, 4000L);
+                        Probe.check(!boss.halfDead && boss.currentHealth > 0,
+                                "S321 the boss comes back after a queued multi-monster kill",
+                                "halfDead=" + boss.halfDead + " hp=" + boss.currentHealth
+                                        + "/" + boss.maxHealth);
+                        Probe.check(!AbstractDungeon.getCurrRoom().cannotLose,
+                                "S321 the room can lose again", "cannotLose="
+                                        + AbstractDungeon.getCurrRoom().cannotLose);
+                    } finally {
+                        if (installed) {
+                            try {
+                                w.uninstall();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    Probe.check(false, "S321 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { AbstractDungeon.closeCurrentScreen(); } catch (Throwable ignored) {}
+                    try { Gameplay.reset(); } catch (Throwable ignored) {}
+                    try { Driver.end(); } catch (Throwable ignored) {}
+                    try { World.forceRestore(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+
         Probe.core("S100 m16202-4: the panel shows card and potion NAMES, not engine ids",
                 new Runnable(){
             @Override
