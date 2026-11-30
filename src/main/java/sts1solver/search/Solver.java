@@ -3235,6 +3235,23 @@ public final class Solver {
      * back into a decision. Both classes carry SMOKE_BOMB/ESCAPE and EscapeAction with stolenGold
      * returned in die(); the rule is the thief family, not one room.
      */
+    /** H1: false when a kill-vs-flee choice can change the post-combat loot. */
+    private static boolean adaptiveNoRunawayLoot() {
+        try {
+            ArrayList ms = AbstractDungeon.getMonsters().monsters;
+            for (int i = 0; i < ms.size(); i++) {
+                Object m = ms.get(i);
+                if (m instanceof com.megacrit.cardcrawl.monsters.exordium.Looter
+                        || m instanceof com.megacrit.cardcrawl.monsters.city.Mugger) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static boolean looterStanding() {
         try {
             ArrayList arrayList = AbstractDungeon.getMonsters().monsters;
@@ -4073,6 +4090,16 @@ public final class Solver {
         final boolean dead;
         final int monsters;
         final int deathSaves;
+        /**
+         * H1 (ROADMAP-1.8): the inputs the adaptive score ceiling needs. {@code layer} is the
+         * search layer the node was created at (-1 when a caller built the node by hand and the
+         * ceiling must not be trusted); {@code potionHp} is the HP value of potions spent on this
+         * path and {@code goldDelta} the gold change, so the ceiling uses the node's own numbers
+         * instead of the live board's.
+         */
+        int layer = -1;
+        int potionHp;
+        int goldDelta;
         final String digest;
         /** B176: the canonical visited key (see {@link Solver#positionKey}); null means raw digest. */
         String positionKey;
@@ -4081,6 +4108,15 @@ public final class Solver {
          * beam cut can keep one line of every kind instead of filling up with one card type.
          */
         String actKind;
+        /**
+         * H2 (ROADMAP-1.8): the board facts and the outcome tag the alternative beam retention
+         * groups by ("kill / block / kept energy / damage"), instead of the card's action class.
+         */
+        int block;
+        int energy;
+        int alive;
+        int monsterHp;
+        String outcome;
         /** m22600: post-combat heal this node's board would get; see {@link Choice#postHeal}. */
         int postHeal;
         /** L1: the reward screen this node's win would earn; see {@link Choice#loot}. */
@@ -4128,12 +4164,18 @@ public final class Solver {
         final String positionKey;
         /** 1.0.6 (C1): same tag as {@link Node#actKind}, so a promoted line keeps its class. */
         final String actKind;
+        /** H2: the promoted line keeps its outcome tag too. */
+        final String outcome;
 
         Deferred(List<Action> path, int score, int rank, int hpLoss, int layer, int deathSaves, String digest, String positionKey) {
-            this(path, score, rank, hpLoss, layer, deathSaves, digest, positionKey, null);
+            this(path, score, rank, hpLoss, layer, deathSaves, digest, positionKey, null, null);
         }
 
         Deferred(List<Action> path, int score, int rank, int hpLoss, int layer, int deathSaves, String digest, String positionKey, String actKind) {
+            this(path, score, rank, hpLoss, layer, deathSaves, digest, positionKey, actKind, null);
+        }
+
+        Deferred(List<Action> path, int score, int rank, int hpLoss, int layer, int deathSaves, String digest, String positionKey, String actKind, String outcome) {
             this.path = path;
             this.score = score;
             this.rank = rank;
@@ -4143,6 +4185,7 @@ public final class Solver {
             this.digest = digest;
             this.positionKey = positionKey;
             this.actKind = actKind;
+            this.outcome = outcome;
         }
     }
 
@@ -4158,7 +4201,7 @@ public final class Solver {
         }
         int limit = cap > 0 ? Math.max(Limits.deferred(), cap) : Limits.deferred();
         if (deferred.size() < limit) {
-            deferred.add(new Deferred(node.path, node.score, node.rank, node.hpLoss, layer, node.deathSaves, node.digest, node.positionKey, node.actKind));
+            deferred.add(new Deferred(node.path, node.score, node.rank, node.hpLoss, layer, node.deathSaves, node.digest, node.positionKey, node.actKind, node.outcome));
             return;
         }
         int worst = 0;
@@ -4173,7 +4216,7 @@ public final class Solver {
         if (node.rank < w.rank || (node.rank == w.rank && node.score <= w.score)) {
             return;
         }
-        deferred.set(worst, new Deferred(node.path, node.score, node.rank, node.hpLoss, layer, node.deathSaves, node.digest, node.positionKey, node.actKind));
+        deferred.set(worst, new Deferred(node.path, node.score, node.rank, node.hpLoss, layer, node.deathSaves, node.digest, node.positionKey, node.actKind, node.outcome));
     }
 
     private static void sortDeferred(List<Deferred> deferred) {
@@ -4200,6 +4243,33 @@ public final class Solver {
      * every action class (attack / skill / power / potion / end) inside a window of twice the beam,
      * the second fills the rest by score. When the switch is off this is the old prefix cut.
      */
+    /**
+     * H2 (ROADMAP-1.8): what this step did to the board, as a short tag:
+     * {@code k} a monster died, {@code b} block went up, {@code e} energy remains, {@code d} a
+     * monster lost HP. The beam-retention pass keeps one representative per tag when the H2 switch
+     * is on, instead of one per card action class.
+     */
+    static String outcomeTag(Node parent, Node child) {
+        if (parent == null || child == null) {
+            return "other";
+        }
+        StringBuilder b = new StringBuilder();
+        if (child.alive < parent.alive
+                || (parent.monsterHp > 0 && child.monsterHp == 0)) {
+            b.append('k');
+        }
+        if (child.block > parent.block) {
+            b.append('b');
+        }
+        if (child.energy > 0) {
+            b.append('e');
+        }
+        if (child.monsterHp < parent.monsterHp) {
+            b.append('d');
+        }
+        return b.length() == 0 ? "other" : b.toString();
+    }
+
     static ArrayList<Node> trimBeam(List<Node> sorted, int beam, int offset) {
         ArrayList<Node> out = new ArrayList<Node>();
         if (sorted == null || beam <= 0 || offset >= sorted.size()) {
@@ -4212,25 +4282,58 @@ public final class Solver {
             }
             return out;
         }
-        int window = Math.min(end, offset + Math.max(beam, 24) * 2);
+        int width = Limits.adaptiveBeam() ? Solver.adaptiveBeamWidth(sorted, beam, offset) : beam;
+        int window = Math.min(end, offset + Math.max(width, 24) * 2);
         java.util.Set<String> kinds = new java.util.HashSet<String>();
         java.util.Set<Node> taken = java.util.Collections.newSetFromMap(
                 new java.util.IdentityHashMap<Node, Boolean>());
-        for (int i = offset; i < window && out.size() < beam; ++i) {
+        for (int i = offset; i < window && out.size() < width; ++i) {
             Node node = sorted.get(i);
-            String k = node.actKind == null || node.actKind.isEmpty() ? "other" : node.actKind;
+            String k;
+            if (Limits.diversityOutcome() && node.outcome != null && !node.outcome.isEmpty()) {
+                k = node.outcome;
+            } else {
+                k = node.actKind == null || node.actKind.isEmpty() ? "other" : node.actKind;
+            }
             if (kinds.add(k)) {
                 out.add(node);
                 taken.add(node);
             }
         }
-        for (int i = offset; i < end && out.size() < beam; ++i) {
+        for (int i = offset; i < end && out.size() < width; ++i) {
             Node node = sorted.get(i);
             if (taken.add(node)) {
                 out.add(node);
             }
         }
         return out;
+    }
+
+    /**
+     * H3 (ROADMAP-1.8): the beam width for this layer. Candidates are sorted best-first; a close
+     * score at the beam edge means many near-ties (widen, so the retention pass has more groups to
+     * fill), a wide gap means one line clearly leads (narrow, and spend the nodes deeper).
+     *
+     * <p>Bounded to [6, 2 x beam]: a widening rung still widens the session, this only shifts the
+     * per-layer cut. Pure arithmetic so the gate can pin both branches without a fight.
+     */
+    static int adaptiveBeamWidth(java.util.List<Node> sorted, int beam, int offset) {
+        if (sorted == null || beam <= 0 || offset >= sorted.size()) {
+            return beam;
+        }
+        int candidates = sorted.size() - offset;
+        if (candidates <= beam) {
+            return beam;
+        }
+        int edge = Math.min(sorted.size() - 1, offset + beam - 1);
+        int gap = sorted.get(offset).score - sorted.get(edge).score;
+        int width = beam;
+        if (candidates >= beam * 2 && gap < 2000) {
+            width = Math.min(beam * 2, beam + 16);
+        } else if (gap > 20000 && beam > 8) {
+            width = Math.max(6, beam / 2);
+        }
+        return width;
     }
 
     private static int promotionDepth() {
@@ -4751,6 +4854,20 @@ public final class Solver {
         private final Map<String, Integer> dominantBlock = new HashMap<String, Integer>();
         /** B2: nodes skipped because an identical board with at least as much block was kept. */
         private int dominated;
+        /**
+         * H1 (ROADMAP-1.8, {@code search.adaptiveStop}): frontier nodes skipped because their
+         * best possible score cannot beat the best win already held. Zero when the switch is off.
+         */
+        private int adaptivePruned;
+        /** Read once per session: the switch must not be a settings lookup per frontier node. */
+        private final boolean adaptiveEnabled;
+        /** Post-combat heal the fight can give at most; the ceiling adds the part the best lacks. */
+        private int adaptiveHealBound;
+        /** H1: growth/gold headroom kept above the ceiling, in HP (default 5 = 10,000 points). */
+        private static final int ADAPTIVE_SLACK_HP = 5;
+        /** The win-only bonus the ceiling assumes constant; recomputed when the best line changes. */
+        private int adaptiveBonus = Integer.MIN_VALUE;
+        private Node adaptiveBonusBest;
         /** B177: not final -- reset per rung (see {@link #widenToNextRung}). */
         private int nodeBudget;
         private int expansionsThisLayer;
@@ -4914,6 +5031,16 @@ public final class Solver {
             Legal.clearPromptCards();
             world.install();
             try {
+                // H1: arm only when the win-only bonus is constant across lines. Growth/gold cards
+                // in the deck and escape monsters (kill vs flee changes loot) both make it vary;
+                // a variable post-combat heal is handled by a slack below.
+                this.adaptiveHealBound = PostCombatHealing.bound();
+                // H1 (default on since 1.8): the ceiling assumes the win-only bonus is constant
+                // across lines. A 5 HP buffer absorbs modest growth/gold differences even while
+                // 局外 is counted; the separate GrowthCredit experiment (path-dependent by design)
+                // disarms it, and a kill-vs-flee monster is the one per-fight exception.
+                this.adaptiveEnabled = Limits.adaptiveStop()
+                        && !GrowthCredit.enabled() && Solver.adaptiveNoRunawayLoot();
                 this.startHp = Solver.hp();
                 this.startPotionHp = Solver.potionValueLeft();
                 this.startMaxHp = Solver.playerMaxHealth();
@@ -4937,6 +5064,10 @@ public final class Solver {
             this.best = node = new Node(world, new ArrayList<Action>(), n5, n5, 0, GameActionManager.turn, false, false, Solver.monsterCount(), 0, this.startDigest);
             // B173: the root costs nothing by definition; every later node computes its own net.
             node.netHpLoss = 0;
+            node.layer = 0;
+            node.alive = this.startAlive;
+            node.monsterHp = this.startMonsterHp;
+            node.block = this.startBlock;
             // B176: the root is captured from a finished board by definition.
             node.positionKey = Solver.positionKey(this.startDigest, true);
             this.frontier.add(node);
@@ -4957,6 +5088,71 @@ public final class Solver {
         /** P2-11b: expansions this pass, so a portfolio can add them up for the headline. */
         public int expansions() {
             return this.expansions;
+        }
+
+        /** H1 gate hook: frontier nodes the adaptive ceiling skipped. */
+        public int adaptivePrunedForTest() {
+            return this.adaptivePruned;
+        }
+
+        /** H1 gate hook: was the experiment armed for this session (switch on and 局外不计)? */
+        public boolean adaptiveEnabledForTest() {
+            return this.adaptiveEnabled;
+        }
+
+        /**
+         * H1: can this frontier node be skipped?
+         *
+         * <p>Only a node that has not won yet, on a session that already holds a win, can be
+         * skipped. Its ceiling is the score it would get if it won right now (no further HP loss,
+         * no further potions, board cleared) plus the win-only bonus the current best line earns
+         * (loot / post-combat heal / growth). If that ceiling is at or below the best score, no
+         * continuation of this node can win the comparison, because every remaining step can only
+         * add HP loss, potions, death saves or layers -- all of which lower the score.
+         */
+        private boolean adaptiveSkip(Node node) {
+            if (!this.adaptiveEnabled || this.best == null || !this.best.win) {
+                return false;
+            }
+            if (node == null || node.dead || node.win || node.layer < 0) {
+                return false;
+            }
+            int bonus = this.adaptiveBonus();
+            if (bonus == Integer.MIN_VALUE) {
+                return false;
+            }
+            int ceiling = Solver.score(node.hpLoss, node.potionHp, true, false, node.layer, 0, 0, 0,
+                    node.deathSaves, node.goldDelta, false) + bonus + adaptiveHealSlack()
+                    + ADAPTIVE_SLACK_HP * sts1solver.search.StrategicDeficit.POINTS_PER_HP;
+            return ceiling <= this.best.score;
+        }
+
+        /**
+         * H1: the part of the post-combat heal the best line has not already banked. A line that
+         * wins at lower HP can heal up to {@link #adaptiveHealBound}; adding the gap keeps the
+         * ceiling above such a line without weakening the common case (the best already healed
+         * the full bound).
+         */
+        private int adaptiveHealSlack() {
+            int healed = this.best == null ? 0 : this.best.postHeal;
+            return Math.max(0, this.adaptiveHealBound - healed)
+                    * sts1solver.search.StrategicDeficit.POINTS_PER_HP;
+        }
+
+        /** The current best line's win-only bonus; MIN_VALUE when it has no trustworthy one. */
+        private int adaptiveBonus() {
+            Node best = this.best;
+            if (best == null || !best.win || best.layer < 0) {
+                return Integer.MIN_VALUE;
+            }
+            if (this.adaptiveBonusBest == best && this.adaptiveBonus != Integer.MIN_VALUE) {
+                return this.adaptiveBonus;
+            }
+            int base = Solver.score(best.hpLoss, best.potionHp, true, false, best.layer, 0, 0, 0,
+                    best.deathSaves, best.goldDelta, false);
+            this.adaptiveBonus = best.score - base;
+            this.adaptiveBonusBest = best;
+            return this.adaptiveBonus;
         }
 
         public int layersRun() {
@@ -5312,7 +5508,9 @@ public final class Solver {
                     // were still computable work -- both wrong once the search has converged.
                     if (!"win".equals(this.reason)) {
                         // 1.0.8 (C3): a horizon cut is not "every route dies" -- say which one it was.
-                        this.reason = this.horizonStopped ? "horizon" : "no-live-branches";
+                        // H1: a frontier emptied by the ceiling is an early stop, not proof of death.
+                        this.reason = this.adaptivePruned > 0 ? "adaptive"
+                                : (this.horizonStopped ? "horizon" : "no-live-branches");
                     }
                     this.frontierDead = true;
                     this.done = true;
@@ -5416,6 +5614,14 @@ public final class Solver {
                 return;
             }
             Node node = this.frontier.get(this.nodeIndex);
+            // H1 (ROADMAP-1.8): a node whose ceiling cannot beat a win already in hand adds
+            // nothing. Its world is released so the beam does not hold it either.
+            if (this.adaptiveSkip(node)) {
+                ++this.adaptivePruned;
+                node.world = null;
+                ++this.nodeIndex;
+                return;
+            }
             // 1.0.8 (C3): a board that already stands horizonTurns past the root is a leaf. Its score
             // still competes for `best` (it was ranked when it was created), it just does not fork.
             if (this.horizonTurns > 0 && node.turnAt >= 0
@@ -5589,6 +5795,14 @@ public final class Solver {
                 node3.postHeal = choice.postHeal;
                 node3.loot = choice.loot;
                 node3.netHpLoss = Solver.netHpLoss(n, growthHp, choice.postHeal, n2);
+                node3.layer = this.layer + 1;
+                node3.potionHp = n2;
+                node3.goldDelta = choice.gold - this.startGold;
+                node3.block = choice.block;
+                node3.energy = choice.energy;
+                node3.alive = choice.alive;
+                node3.monsterHp = choice.mhp;
+                node3.outcome = Solver.outcomeTag(node, node3);
                 // 1.0.8 (C3): the turn the sandbox measured after this action, not the live game's.
                 node3.turnAt = action == null ? -1 : action.turnAfter;
                 // 1.0.8 (C5): how far any line has actually got, for the staged horizon below.
@@ -5783,6 +5997,7 @@ public final class Solver {
                         entry.hpLoss, GameActionManager.turn, false, false, count, entry.deathSaves, entry.digest);
                 node.positionKey = entry.positionKey;
                 node.actKind = entry.actKind;
+                node.outcome = entry.outcome;
                 this.frontier = new ArrayList<Node>();
                 this.frontier.add(node);
                 this.nodeIndex = 0;
@@ -5900,6 +6115,12 @@ public final class Solver {
         private void finish() {
             if (this.finished) {
                 return;
+            }
+            if (this.adaptivePruned > 0) {
+                Log.info("adaptive: skipped " + this.adaptivePruned + " node(s) whose ceiling could"
+                        + " not beat the best win (score "
+                        + (this.best == null ? "-" : String.valueOf(this.best.score)) + ", "
+                        + this.nodes + " node(s) expanded)");
             }
             // 1.0.8 (C6, user): never deliver half a turn. When the winning line stopped inside the
             // current turn but a line that actually finished one exists, hand back that line: its

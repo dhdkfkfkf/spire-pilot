@@ -248,6 +248,11 @@ public final class SolverMod implements PostInitializeSubscriber, PostUpdateSubs
                 sts1solver.probe.KillProbe.run();
             } else if ("bench-prep".equals(mode)) {
                 sts1solver.worker.Worker.benchPrep(6000L);
+            } else if (mode.startsWith("bench:")) {
+                // Distribution-level combat benchmark (2026-11-30): one fixed-node search per
+                // scenario in bench/scenarios.tsv, written for a paired comparison. Separate from
+                // the gates: this measures, it does not assert.
+                sts1solver.probe.BenchProbe.run(mode);
             } else if ("worker".equals(mode)) {
                 sts1solver.worker.Worker.run(new java.io.File(requestPath()));
             } else if ("worker-pool".equals(mode)) {

@@ -386,6 +386,24 @@ public final class Limits {
     }
 
     /**
+     * H2 (ROADMAP-1.8): group the beam-retention pass by what the step DID to the board (a kill, a
+     * block gain, energy kept, monster damage) instead of by the card's action class. Default off;
+     * {@code search.diversityOutcome=on} opts in while `search.diversity` stays the master switch.
+     */
+    public static boolean diversityOutcome() {
+        return yes("search.diversityOutcome", false);
+    }
+
+    /**
+     * H3 (ROADMAP-1.8): let the beam-retention width follow the layer -- widen when the candidates
+     * are crowded and near-tied, narrow when one line leads by a wide margin. Default off;
+     * {@code search.adaptiveBeam=on} opts in.
+     */
+    public static boolean adaptiveBeam() {
+        return yes("search.adaptiveBeam", false);
+    }
+
+    /**
      * 1.0.1 (user): a fixed cap on how many turns past the current one the beam may expand.
      *
      * <p>Default {@code 0}: walk the fight to the end. The player asked for exactly that -- finish it
@@ -477,6 +495,26 @@ public final class Limits {
      */
     public static boolean provenStop() {
         return yes("search.provenStop", true);
+    }
+
+    /**
+     * H1 (ROADMAP-1.8): drop a frontier node whose best possible score cannot beat the best win
+     * already held. Default off; {@code search.adaptiveStop=on} opts in.
+     *
+     * <p>The bound is the score formula itself: a node can at best win immediately with its current
+     * HP loss, potion spend, death saves and search layer, so its ceiling is the win score at that
+     * node plus the win-only bonus the current best line earns (loot, post-combat heal, growth).
+     * A node whose ceiling is at or below {@code best.score} cannot produce a better line and is
+     * skipped before it is expanded.
+     *
+     * <p>Default ON since 1.8: the user's rule is that a measured improvement must reach players.
+     * The bonus is assumed constant across wins of the same fight; a 5 HP buffer is added to every
+     * ceiling to absorb modest growth/gold differences, and the session disarms for GrowthCredit
+     * and for a kill-vs-flee monster. This is a heuristic, not a proof -- the hard condition is the
+     * fixture gates (no seed may lose score).
+     */
+    public static boolean adaptiveStop() {
+        return yes("search.adaptiveStop", true);
     }
 
     /**

@@ -199,6 +199,60 @@ public final class Probe {
         }
     }
 
+    /**
+     * S328 / H2: one capped search with {@code search.diversityOutcome} pinned either way.
+     */
+    private static Solver.Result searchCappedDiversity(World root, int capNodes, long deadlineMs,
+                                                       boolean outcome) {
+        Limits.overrideForTest("search.diversityOutcome", outcome ? "on" : "off");
+        try {
+            return searchCapped(root, capNodes, deadlineMs);
+        } finally {
+            Limits.overrideForTest("search.diversityOutcome", null);
+        }
+    }
+
+    /** S330 / H3: one capped search with {@code search.adaptiveBeam} pinned either way. */
+    private static Solver.Result searchCappedBeam(World root, int capNodes, long deadlineMs,
+                                                  boolean adaptive) {
+        Limits.overrideForTest("search.adaptiveBeam", adaptive ? "on" : "off");
+        try {
+            return searchCapped(root, capNodes, deadlineMs);
+        } finally {
+            Limits.overrideForTest("search.adaptiveBeam", null);
+        }
+    }
+
+    private static Object[] searchCappedAdaptive(World root, int capNodes, long deadlineMs,
+                                                 boolean adaptive) {
+        Limits.overrideForTest("search.adaptiveStop", adaptive ? "on" : "off");
+        Solver.Session session = null;
+        Solver.Result result = null;
+        String status = "ok";
+        try {
+            session = new Solver.Session(root, 24, 96, Long.MAX_VALUE / 8L, capNodes, 0);
+            long deadline = System.currentTimeMillis() + deadlineMs;
+            while (!session.finished() && System.currentTimeMillis() < deadline) {
+                session.advance(50L);
+            }
+            if (!session.finished()) {
+                status = "timeout";
+            }
+            result = session.result();
+            if (result == null && "ok".equals(status)) {
+                status = "no-result";
+            }
+        } catch (Throwable t) {
+            status = "fail:" + t.getClass().getSimpleName();
+        } finally {
+            try { World.forceRestore(); } catch (Throwable ignored) { }
+            Limits.overrideForTest("search.adaptiveStop", null);
+        }
+        return new Object[]{result, Solver.lastBestScoreForTest(),
+                session == null ? -1 : session.nodes(),
+                session == null ? -1 : session.adaptivePrunedForTest(), status};
+    }
+
     /*
      * Task H helpers: hard synthetic fixtures and curve readers shared by S292/S293.
      * Fixture shapes are fixed here and never tuned per seed: if a gate fails it is reported
@@ -7862,6 +7916,327 @@ public final class Probe {
                     sts1solver.ui.Panel.setCollapsed(wasCollapsed);
                     try { sb.dispose(); } catch (Throwable ignored) {}
                     try { Gameplay.reset(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+
+        Probe.core("S325 H1 adaptive ceiling: the hard fixtures lose no score", new Runnable(){
+            @Override
+            public void run() {
+                // ROADMAP-1.8 H1: a frontier node whose best possible score cannot beat the win
+                // already held is skipped. The hard condition is the roadmap's: no seed may lose
+                // final score. The switch is default-off; this gate pins it on and off explicitly.
+                String[] f2deck = {"Strike_R", "Strike_R", "Strike_R", "Strike_R",
+                        "Defend_R", "Defend_R", "Defend_R", "Defend_R", "Bash", "Shrug It Off"};
+                String[] f2monsters = {
+                        "com.megacrit.cardcrawl.monsters.exordium.Cultist",
+                        "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                // 9301-9303 are the 1.7 control seeds; 9304-9306 are fresh and never used to tune
+                // any switch, so a gain that only exists on the old three cannot pass.
+                long[] seeds = {9301L, 9302L, 9303L, 9304L, 9305L, 9306L};
+                try {
+                    for (int f = 0; f < 2; f++) {
+                        String fixture = f == 0 ? "F2" : "F4";
+                        for (int s = 0; s < seeds.length; s++) {
+                            World root;
+                            if (f == 0) {
+                                Synthetic.Spec spec = new Synthetic.Spec();
+                                spec.seed = seeds[s];
+                                spec.maxHealth = 80;
+                                spec.deck = f2deck;
+                                spec.monsters = f2monsters;
+                                Synthetic.build(spec, new Synthetic.SyntheticStep());
+                                Driver.drain(4000, 800L);
+                                root = World.captureLive();
+                            } else {
+                                root = buildHardFixture("F4", seeds[s]);
+                            }
+                            Object[] off = searchCappedAdaptive(root, 20000, 120000L, false);
+                            Object[] on = searchCappedAdaptive(root, 20000, 120000L, true);
+                            int offScore = (Integer) off[1];
+                            int onScore = (Integer) on[1];
+                            int offNodes = (Integer) off[2];
+                            int onNodes = (Integer) on[2];
+                            int pruned = (Integer) on[3];
+                            Solver.Result onResult = (Solver.Result) on[0];
+                            Log.info("  S325 " + fixture + " seed=" + seeds[s]
+                                    + " offScore=" + offScore + " onScore=" + onScore
+                                    + " offNodes=" + offNodes + " onNodes=" + onNodes
+                                    + " pruned=" + pruned
+                                    + " reason=" + (onResult == null ? "-" : onResult.reason));
+                            Probe.check("ok".equals(off[4]) && "ok".equals(on[4]),
+                                    "S325 " + fixture + " seed=" + seeds[s] + " produced two rows",
+                                    off[4] + "/" + on[4]);
+                            Probe.check(off[0] != null && on[0] != null,
+                                    "S325 " + fixture + " seed=" + seeds[s] + " has both results", "");
+                            Probe.check(onScore >= offScore,
+                                    "S325 " + fixture + " seed=" + seeds[s]
+                                            + " adaptive loses no score",
+                                    "off=" + offScore + " on=" + onScore
+                                            + " pruned=" + pruned);
+                        }
+                    }
+                } catch (Throwable t) {
+                    Probe.check(false, "S325 ran without throwing", String.valueOf(t));
+                } finally {
+                    Limits.clearOverridesForTest();
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
+        Probe.core("S326 H1 is armed in both 局外 modes, disarmed for GrowthCredit/loot", new Runnable(){
+            @Override
+            public void run() {
+                // 1.8 default: a 5 HP buffer absorbs modest growth/gold differences, so H1 is armed
+                // while 局外 is counted too. The two exceptions stay: the GrowthCredit experiment
+                // (path-dependent by design) and a kill-vs-flee monster (loot differs).
+                Limits.overrideForTest("search.adaptiveStop", "on");
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9326L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Defend_R", "Bash"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+                    World root = World.captureLive();
+
+                    sts1solver.search.GrowthBook.overrideCountingForTest(Boolean.TRUE);
+                    boolean countingArmed = new Solver.Session(root, 24, 96, 1000L, 100, 0)
+                            .adaptiveEnabledForTest();
+                    World.forceRestore();
+
+                    sts1solver.search.GrowthBook.overrideCountingForTest(Boolean.FALSE);
+                    boolean armed = new Solver.Session(root, 24, 96, 1000L, 100, 0)
+                            .adaptiveEnabledForTest();
+                    World.forceRestore();
+
+                    sts1solver.search.GrowthCredit.setCredit(1);
+                    boolean creditOff = !new Solver.Session(root, 24, 96, 1000L, 100, 0)
+                            .adaptiveEnabledForTest();
+                    sts1solver.search.GrowthCredit.setCredit(0);
+                    World.forceRestore();
+
+                    World looter = buildHardFixture("F5", 9327L);
+                    boolean looterOff = !new Solver.Session(looter, 24, 96, 1000L, 100, 0)
+                            .adaptiveEnabledForTest();
+                    World.forceRestore();
+
+                    Log.info("  S326 armed(局外不计)=" + armed + " armed(局外计)=" + countingArmed
+                            + " growthCreditDisarms=" + creditOff + " looterDisarms=" + looterOff);
+                    Probe.check(armed, "H1 arms with 局外不计", "");
+                    Probe.check(countingArmed, "H1 arms while 局外 is counted (5 HP buffer)", "");
+                    Probe.check(creditOff, "H1 disarms while GrowthCredit is enabled", "");
+                    Probe.check(looterOff, "H1 disarms when a kill-vs-flee choice changes loot", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S326 ran without throwing", String.valueOf(t));
+                } finally {
+                    Limits.clearOverridesForTest();
+                    sts1solver.search.GrowthBook.overrideCountingForTest(null);
+                    sts1solver.search.GrowthCredit.setCredit(0);
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
+        Probe.step("S327 H1 at 80k: F2/9301 keeps the gain the 20k test found", new Runnable(){
+            @Override
+            public void run() {
+                // One seed only on purpose: 80k is the cap 1.7 showed can still change the answer,
+                // and a full 6x2 matrix at this cap costs too much for the core suite.
+                String[] f2deck = {"Strike_R", "Strike_R", "Strike_R", "Strike_R",
+                        "Defend_R", "Defend_R", "Defend_R", "Defend_R", "Bash", "Shrug It Off"};
+                String[] f2monsters = {
+                        "com.megacrit.cardcrawl.monsters.exordium.Cultist",
+                        "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9301L;
+                    spec.maxHealth = 80;
+                    spec.deck = f2deck;
+                    spec.monsters = f2monsters;
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+                    World root = World.captureLive();
+                    Object[] off = searchCappedAdaptive(root, 80000, 240000L, false);
+                    Object[] on = searchCappedAdaptive(root, 80000, 240000L, true);
+                    Log.info("  S327 F2 seed=9301 offScore=" + off[1] + " onScore=" + on[1]
+                            + " offNodes=" + off[2] + " onNodes=" + on[2]
+                            + " pruned=" + on[3] + " status=" + off[4] + "/" + on[4]);
+                    Probe.check("ok".equals(off[4]) && "ok".equals(on[4]),
+                            "S327 produced two rows", off[4] + "/" + on[4]);
+                    Probe.check((Integer) on[1] >= (Integer) off[1],
+                            "S327 F2/9301 adaptive loses no score at 80k",
+                            "off=" + off[1] + " on=" + on[1]);
+                } catch (Throwable t) {
+                    Probe.check(false, "S327 ran without throwing", String.valueOf(t));
+                } finally {
+                    Limits.clearOverridesForTest();
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
+        Probe.core("S328 H2 outcome-feature retention: no hard-fixture line loses score", new Runnable(){
+            @Override
+            public void run() {
+                // H2: keep one beam representative per OUTCOME (kill / block / kept energy /
+                // monster damage) instead of per card action class. Hard condition from the roadmap:
+                // no seed may lose final score; nodes/bestAt are recorded for the soft condition.
+                String[] f2deck = {"Strike_R", "Strike_R", "Strike_R", "Strike_R",
+                        "Defend_R", "Defend_R", "Defend_R", "Defend_R", "Bash", "Shrug It Off"};
+                String[] f2monsters = {
+                        "com.megacrit.cardcrawl.monsters.exordium.Cultist",
+                        "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                long[] seeds = {9301L, 9302L, 9303L};
+                try {
+                    for (int f = 0; f < 2; f++) {
+                        String fixture = f == 0 ? "F2" : "F4";
+                        for (int s = 0; s < seeds.length; s++) {
+                            World root;
+                            if (f == 0) {
+                                Synthetic.Spec spec = new Synthetic.Spec();
+                                spec.seed = seeds[s];
+                                spec.maxHealth = 80;
+                                spec.deck = f2deck;
+                                spec.monsters = f2monsters;
+                                Synthetic.build(spec, new Synthetic.SyntheticStep());
+                                Driver.drain(4000, 800L);
+                                root = World.captureLive();
+                            } else {
+                                root = buildHardFixture("F4", seeds[s]);
+                            }
+                            searchCappedDiversity(root, 20000, 120000L, false);
+                            int offScore = Solver.lastBestScoreForTest();
+                            int offBestAt = Solver.lastBestAtNodeForTest();
+                            searchCappedDiversity(root, 20000, 120000L, true);
+                            int onScore = Solver.lastBestScoreForTest();
+                            int onBestAt = Solver.lastBestAtNodeForTest();
+                            Log.info("  S328 " + fixture + " seed=" + seeds[s]
+                                    + " offScore=" + offScore + " onScore=" + onScore
+                                    + " offBestAt=" + offBestAt + " onBestAt=" + onBestAt);
+                            Probe.check(onScore >= offScore,
+                                    "S328 " + fixture + " seed=" + seeds[s]
+                                            + " outcome retention loses no score",
+                                    "off=" + offScore + " on=" + onScore);
+                        }
+                    }
+                } catch (Throwable t) {
+                    Probe.check(false, "S328 ran without throwing", String.valueOf(t));
+                } finally {
+                    Limits.clearOverridesForTest();
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
+        Probe.step("S329 H1 at 80k: F4 and a real act-3 deck keep the gain", new Runnable(){
+            @Override
+            public void run() {
+                // The 80k spot so far is F2 only. Add F4 and a 21-card act-3 deck (Feed included:
+                // with 局外不计 its growth is priced at 0, so the global guard still arms and this
+                // proves the guard does not depend on recognising cards).
+                String[] realDeck = {
+                        "Strike_R", "Strike_R", "Strike_R", "Strike_R",
+                        "Defend_R", "Defend_R", "Defend_R", "Defend_R",
+                        "Bash", "Shrug It Off", "Pommel Strike", "Inflame", "Cleave",
+                        "Bludgeon", "Feed", "Battle Trance", "Armaments", "Offering",
+                        "Twin Strike", "Flex", "Bludgeon"};
+                try {
+                    World f4 = buildHardFixture("F4", 9301L);
+                    Object[] off = searchCappedAdaptive(f4, 80000, 240000L, false);
+                    Object[] on = searchCappedAdaptive(f4, 80000, 240000L, true);
+                    Log.info("  S329 F4/9301 offScore=" + off[1] + " onScore=" + on[1]
+                            + " offNodes=" + off[2] + " onNodes=" + on[2]
+                            + " pruned=" + on[3]);
+                    Probe.check("ok".equals(off[4]) && "ok".equals(on[4]),
+                            "S329 F4 produced two rows", off[4] + "/" + on[4]);
+                    Probe.check((Integer) on[1] >= (Integer) off[1],
+                            "S329 F4/9301 loses no score at 80k", "off=" + off[1] + " on=" + on[1]);
+
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9410L;
+                    spec.maxHealth = 80;
+                    spec.ascension = 20;
+                    spec.deck = realDeck;
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.beyond.OrbWalker"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+                    World real = World.captureLive();
+                    Object[] roff = searchCappedAdaptive(real, 80000, 240000L, false);
+                    Object[] ron = searchCappedAdaptive(real, 80000, 240000L, true);
+                    Log.info("  S329 real/act3 offScore=" + roff[1] + " onScore=" + ron[1]
+                            + " offNodes=" + roff[2] + " onNodes=" + ron[2]
+                            + " pruned=" + ron[3]);
+                    Probe.check("ok".equals(roff[4]) && "ok".equals(ron[4]),
+                            "S329 real deck produced two rows", roff[4] + "/" + ron[4]);
+                    Probe.check((Integer) ron[1] >= (Integer) roff[1],
+                            "S329 real act-3 deck loses no score at 80k",
+                            "off=" + roff[1] + " on=" + ron[1]);
+                } catch (Throwable t) {
+                    Probe.check(false, "S329 ran without throwing", String.valueOf(t));
+                } finally {
+                    Limits.clearOverridesForTest();
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
+        Probe.core("S330 H3 adaptive beam width: no hard-fixture line loses score", new Runnable(){
+            @Override
+            public void run() {
+                // H3: widen the per-layer cut when many candidates are near-tied, narrow it when
+                // one line leads. Hard condition stays the roadmap's: no seed may lose score; the
+                // plan digest is logged because a wider/narrower beam can change WHICH line wins.
+                String[] f2deck = {"Strike_R", "Strike_R", "Strike_R", "Strike_R",
+                        "Defend_R", "Defend_R", "Defend_R", "Defend_R", "Bash", "Shrug It Off"};
+                String[] f2monsters = {
+                        "com.megacrit.cardcrawl.monsters.exordium.Cultist",
+                        "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                long[] seeds = {9301L, 9302L, 9303L};
+                try {
+                    for (int f = 0; f < 2; f++) {
+                        String fixture = f == 0 ? "F2" : "F4";
+                        for (int s = 0; s < seeds.length; s++) {
+                            World root;
+                            if (f == 0) {
+                                Synthetic.Spec spec = new Synthetic.Spec();
+                                spec.seed = seeds[s];
+                                spec.maxHealth = 80;
+                                spec.deck = f2deck;
+                                spec.monsters = f2monsters;
+                                Synthetic.build(spec, new Synthetic.SyntheticStep());
+                                Driver.drain(4000, 800L);
+                                root = World.captureLive();
+                            } else {
+                                root = buildHardFixture("F4", seeds[s]);
+                            }
+                            Solver.Result off = searchCappedBeam(root, 20000, 120000L, false);
+                            int offScore = Solver.lastBestScoreForTest();
+                            int offBestAt = Solver.lastBestAtNodeForTest();
+                            String offPlan = off == null ? "" : matrixPlanDigest(off.plan);
+                            Solver.Result on = searchCappedBeam(root, 20000, 120000L, true);
+                            int onScore = Solver.lastBestScoreForTest();
+                            int onBestAt = Solver.lastBestAtNodeForTest();
+                            String onPlan = on == null ? "" : matrixPlanDigest(on.plan);
+                            Log.info("  S330 " + fixture + " seed=" + seeds[s]
+                                    + " offScore=" + offScore + " onScore=" + onScore
+                                    + " offBestAt=" + offBestAt + " onBestAt=" + onBestAt
+                                    + " sameLine=" + offPlan.equals(onPlan));
+                            Probe.check(onScore >= offScore,
+                                    "S330 " + fixture + " seed=" + seeds[s]
+                                            + " adaptive beam loses no score",
+                                    "off=" + offScore + " on=" + onScore);
+                        }
+                    }
+                } catch (Throwable t) {
+                    Probe.check(false, "S330 ran without throwing", String.valueOf(t));
+                } finally {
+                    Limits.clearOverridesForTest();
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
                 }
             }
         });

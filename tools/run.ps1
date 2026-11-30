@@ -299,7 +299,9 @@ while ((Get-Date) -lt $deadline) {
             $requestedAt = Get-Date
             Write-Host ("requested : +" + (Elapsed $requestedAt) + " (the suite started; before this the game is still booting)")
         }
-        $marker = if ($Mode -eq 'coverage') { 'COVERAGE DONE' } else { 'AUTOTEST DONE' }
+        $marker = 'AUTOTEST DONE'
+        if ($Mode -eq 'coverage') { $marker = 'COVERAGE DONE' }
+        if ($Mode.TrimStart().StartsWith('bench:')) { $marker = 'BENCH DONE' }
         if ($fresh -match $marker) { $done = $true; break }
     }
     if ($proc.HasExited) {
@@ -362,6 +364,19 @@ if ($Mode -eq 'coverage') {
     if ($section -match 'COVERAGE DONE') { Write-Host "COVERAGE FINISHED"; exit 0 }
     Write-Host "NO COVERAGE VERDICT"
     exit 4
+}
+if ($Mode.TrimStart().StartsWith('bench:')) {
+    # A bench measures rather than asserts: the only failure is a scenario that threw, and the
+    # row is still written so the second build can be compared on everything else.
+    if ($section -notmatch 'BENCH DONE') { Write-Host "NO BENCH VERDICT"; exit 4 }
+    $bench = @($section | Select-String -Pattern 'BENCH RESULT scenarios=(\d+) done=(\d+) errors=(\d+)')
+    if ($bench.Count -eq 0) { Write-Host "NO BENCH RESULT LINE"; exit 4 }
+    $m = $bench[$bench.Count - 1].Matches[0]
+    Write-Host ("BENCH scenarios=" + $m.Groups[1].Value + " done=" + $m.Groups[2].Value + " errors=" + $m.Groups[3].Value)
+    if ($m.Groups[3].Value -ne '0') { Write-Host "BENCH FINISHED WITH ERRORS"; exit 1 }
+    Write-Host "BENCH FINISHED"
+    Restore-Preferences
+    exit 0
 }
 $verdicts = @($section | Select-String -Pattern 'AUTOTEST RESULT passed=(\d+) failed=(\d+)')
 if ($verdicts.Count -eq 0) { Write-Host "NO VERDICT LINE"; exit 4 }

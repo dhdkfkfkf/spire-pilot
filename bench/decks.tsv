@@ -1,0 +1,8 @@
+# id	cards (comma separated card IDs, base game)
+starter	Strike_R,Strike_R,Strike_R,Strike_R,Strike_R,Defend_R,Defend_R,Defend_R,Defend_R,Bash
+act1a	Strike_R,Strike_R,Strike_R,Strike_R,Defend_R,Defend_R,Defend_R,Defend_R,Bash,Shrug It Off,Pommel Strike,Inflame,Cleave
+act1b	Strike_R,Strike_R,Strike_R,Strike_R,Defend_R,Defend_R,Defend_R,Defend_R,Bash,Metallicize,True Grit,Burning Pact,Uppercut
+act2a	Strike_R,Strike_R,Strike_R,Strike_R,Defend_R,Defend_R,Defend_R,Defend_R,Bash,Shrug It Off,Pommel Strike,Inflame,Cleave,Bludgeon,Feed,Battle Trance,Armaments
+act2b	Strike_R,Strike_R,Strike_R,Strike_R,Defend_R,Defend_R,Defend_R,Defend_R,Bash,Metallicize,True Grit,Burning Pact,Uppercut,Fiend Fire,Offering,Exhume,Heavy Blade
+act3a	Strike_R,Strike_R,Strike_R,Strike_R,Defend_R,Defend_R,Defend_R,Defend_R,Bash,Shrug It Off,Pommel Strike,Inflame,Cleave,Bludgeon,Feed,Battle Trance,Armaments,Offering,Twin Strike,Flex,Bludgeon
+act3b	Strike_R,Strike_R,Strike_R,Strike_R,Defend_R,Defend_R,Defend_R,Defend_R,Bash,Metallicize,True Grit,Burning Pact,Uppercut,Fiend Fire,Offering,Exhume,Heavy Blade,Feed,Twin Strike,Flex,Bludgeon
