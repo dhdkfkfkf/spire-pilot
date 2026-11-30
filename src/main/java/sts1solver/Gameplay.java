@@ -1022,6 +1022,73 @@ public final class Gameplay {
         return hpPreviewText(netHp, rawHp);
     }
 
+    /**
+     * The one line the collapsed panel keeps in 收起模式=极简 (player request 2026-11-30, Firetruck).
+     *
+     * <p>The STS2 solver's collapsed overlay drops its route rows and keeps one outcome row ("本局扣血
+     * 已 X 预计 Y HP"); the player asked for the same thing here. The number is the one the route rows
+     * already print ("HP 80 → 58"), taken from the held plan's raw loss -- not the credited loss,
+     * which subtracts growth and would make a bleeding line read as free (B175). While a search is
+     * still holding a tentative line, the preview's number is used and the word says 预计.
+     *
+     * <p>Empty when there is no number to show; the collapsed tab then falls back to its percentage.
+     */
+    public static String briefHpText() {
+        int hpNow = currentHealthOrMinusOne();
+        if (plan != null) {
+            // The plan's own last number, not "live HP minus the plan's loss": the two agree on a
+            // board that has not drifted, and using the plan's end keeps the line honest if the
+            // player already paid part of the cost by hand (a self-damage card executed mid-plan).
+            int end = planEndHp();
+            if (hpNow >= 0 && end >= 0) {
+                return hpNow == end ? "HP " + hpNow + "（无伤）" : "HP " + hpNow + " → " + end;
+            }
+            int loss = Math.max(0, plan.hpLoss);
+            return loss > 0 ? "掉血 " + loss : "无伤";
+        }
+        if (previewActive() && previewHpLoss >= 0) {
+            if (previewHpLoss == 0) {
+                return hpNow < 0 ? "预计无伤" : "HP " + hpNow + "（预计无伤）";
+            }
+            return hpNow < 0 ? "预计 -" + previewHpLoss + " HP"
+                    : "预计 HP " + hpNow + " → " + Math.max(0, hpNow - previewHpLoss);
+        }
+        return "";
+    }
+
+    /** Raw HP loss behind {@link #briefHpText()}: -1 unknown, 0 no damage, else the loss. */
+    public static int briefHpLoss() {
+        if (plan != null) {
+            int end = planEndHp();
+            int hpNow = currentHealthOrMinusOne();
+            if (hpNow >= 0 && end >= 0) {
+                return Math.max(0, hpNow - end);
+            }
+            return Math.max(0, plan.hpLoss);
+        }
+        return previewActive() && previewHpLoss >= 0 ? previewHpLoss : -1;
+    }
+
+    /** HP the held plan's last step leaves the player at, or -1 when there is no such number. */
+    private static int planEndHp() {
+        if (plan == null || plan.plan == null || plan.plan.isEmpty()) {
+            return -1;
+        }
+        Solver.Step last = plan.plan.get(plan.plan.size() - 1);
+        return last == null ? -1 : last.hp;
+    }
+
+    private static int currentHealthOrMinusOne() {
+        try {
+            if (com.megacrit.cardcrawl.dungeons.AbstractDungeon.player != null) {
+                return com.megacrit.cardcrawl.dungeons.AbstractDungeon.player.currentHealth;
+            }
+        } catch (Throwable ignored) {
+            // outside a fight there is no player; the number alone is still useful
+        }
+        return -1;
+    }
+
     /** How many turn rows the whole path would need; used only for the "only the first N" note. */
     private static int countPreviewRows(List<Action> path) {
         int rows = 1;

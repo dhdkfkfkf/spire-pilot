@@ -14,7 +14,7 @@ import sts1solver.util.Log;
  * The clickable solver panel (P1-1c), modelled on the STS2 solver's overlay.
  *
  * <p>Everything the player does lives on the panel: 计算 / 自动 开/关 / 半自动-全自动 / 秒数 / 节点 /
- * 节奏 / 药水 / 局外收益 / 收起 / 隐藏. Hotkeys still work, but they are no longer the only way in, and the
+ * 节奏 / 药水 / 局外收益 / 收起模式 / 收起 / 隐藏. Hotkeys still work, but they are no longer the only way in, and the
  * panel shows the same state the keys act on. B143 (user m10519): 停止 was folded into 计算 (a second
  * click stops the search), and 局外收益 is the on/off switch for out-of-combat pricing.
  *
@@ -172,6 +172,17 @@ public final class Panel {
 
     public static boolean collapsed() {
         return collapsed;
+    }
+
+    /**
+     * Gate seam (S324): would the left route strip draw this frame?
+     *
+     * <p>1.7.13: 收起模式=极简 is the one state where it does not -- the collapsed tab keeps only
+     * the HP line, which is what a player asked for (the STS2 solver's collapse). 收起模式=全面
+     * (the default) leaves 1.1.0's behaviour alone.
+     */
+    public static boolean stripVisible() {
+        return !(collapsed && CollapseBrief.brief());
     }
 
     public static void setCollapsed(boolean value) {
@@ -420,6 +431,11 @@ public final class Panel {
             // B143 (user m10519): price or ignore out-of-combat gains (gold, max HP, permanent
             // damage, upgrades, potions). Saved in settings.txt; the label carries the live state.
             sts1solver.search.GrowthBook.toggleCounting();
+        } else if ("brief".equals(id)) {
+            // 1.7.13 (player request 2026-11-30): what 收起 leaves on screen. 全面 keeps the 1.1.0
+            // behaviour (the strip stays); 极简 folds it and keeps one HP line on the collapsed tab,
+            // like the STS2 solver's collapse. Saved in settings.txt.
+            CollapseBrief.toggle();
         }
     }
 
@@ -992,7 +1008,8 @@ public final class Panel {
     }
 
     /**
-     * The five chips. A chip reads "秒数 12s": caption dim, value bright.
+     * The params chips (five until 1.7.13 added 收起模式). A chip reads "秒数 12s": caption dim,
+     * value bright.
      *
      * <p>1.1.0 (user m04872): the "参数" caption that used to sit above this row is gone -- see
      * {@code PanelLayout.CHIPS_OFF}. The chips carry their own captions, so a band whose only job
@@ -1073,9 +1090,17 @@ public final class Panel {
         float nameX = dotX + 9.0f * scale;
         text(sb, font, "求解器", nameX, baseline, AUX_SCALE, 0.863f, 0.910f, 0.965f, 1.0f);
         float valueX = nameX + textWidth(font, "求解器", AUX_SCALE) + 6.0f * scale;
-        String value = collapsedValue(s);
+        // 1.7.13 (player request 2026-11-30): in 收起模式=极简 the collapsed tab is the only place
+        // the plan's HP line appears (the left strip is gone), so it replaces the percentage/step
+        // figure whenever there is one to show. The colour is the number's own -- red while the line
+        // costs HP, green when it is free -- and the search state's tone when the figure is not an
+        // HP figure at all.
+        String hp = CollapseBrief.brief() ? sts1solver.Gameplay.briefHpText() : "";
+        String value = hp.isEmpty() ? collapsedValue(s) : hp;
+        float[] valueTone = hp.isEmpty() ? tone
+                : hpTone(sts1solver.Gameplay.briefHpLoss(), tone);
         textFit(sb, font, value, valueX, baseline, AUX_SCALE,
-                r[0] + r[2] - 8.0f * scale - valueX, tone[0], tone[1], tone[2], 1.0f);
+                r[0] + r[2] - 8.0f * scale - valueX, valueTone[0], valueTone[1], valueTone[2], 1.0f);
 
         drawCollapsedBar(sb, s, scale);
 
@@ -1125,7 +1150,7 @@ public final class Panel {
                 lineTop(r[1], r[3], FIXED_TEXT_SCALE, scale), FIXED_TEXT_SCALE, 1.0f, 1.0f, 1.0f, 1.0f);
     }
 
-    /** What the collapsed tab's figure says: a percentage while searching, else the held line. */
+    /** What the collapsed tab's figure says when there is no HP line: percentage, steps, or 空闲. */
     private static String collapsedValue(sts1solver.Gameplay.Status s) {
         if (s.searching) {
             return s.hasPct() ? s.pct + "%" : (s.worldlines + " 条");
@@ -1134,6 +1159,14 @@ public final class Panel {
             return s.planSteps + " 步";
         }
         return "空闲";
+    }
+
+    /** The HP figure's own colour: red while it costs HP, green when it is free (1.7.13). */
+    private static float[] hpTone(int loss, float[] fallback) {
+        if (loss < 0) {
+            return fallback;
+        }
+        return loss > 0 ? new float[]{1.0f, 0.64f, 0.55f} : new float[]{0.55f, 0.92f, 0.68f};
     }
 
     /** Chip caption, e.g. "秒数". */
@@ -1153,6 +1186,9 @@ public final class Panel {
         }
         if ("potion".equals(id)) {
             return "药水";
+        }
+        if ("brief".equals(id)) {
+            return "收起";
         }
         return "收益";
     }
@@ -1189,6 +1225,9 @@ public final class Panel {
         if ("potion".equals(id)) {
             return sts1solver.search.Limits.potionsOffered() ? "允许" : "禁用";
         }
+        if ("brief".equals(id)) {
+            return CollapseBrief.label();
+        }
         return sts1solver.search.GrowthBook.counting() ? "计" : "不计";
     }
 
@@ -1215,6 +1254,15 @@ public final class Panel {
     private static void drawPlanText(SpriteBatch sb, BitmapFont font, java.util.List<String> lines,
                                      float scale, sts1solver.Gameplay.Status s) {
         if (lines == null || lines.isEmpty()) {
+            return;
+        }
+        // 1.7.13 (player request 2026-11-30): 收起模式=极简 turns the left strip off while collapsed;
+        // the collapsed tab carries the one HP line instead. The click targets have to go with it --
+        // pillBoxes and handleRect still hold the last drawn frame, and leaving them alive would keep
+        // invisible pills and an invisible resize grip clickable.
+        if (collapsed && CollapseBrief.brief()) {
+            pillBoxes.clear();
+            handleRect = null;
             return;
         }
         // m04872: the strip is back on the left, in its own column. Hanging it under the panel

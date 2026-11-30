@@ -7791,6 +7791,81 @@ public final class Probe {
             }
         });
 
+        Probe.core("S324 收起模式=极简: the collapsed panel keeps one HP line and drops the strip",
+                new Runnable(){
+            @Override
+            public void run() {
+                // 1.7.13 (player request 2026-11-30, Firetruck): "保持自动，隐藏文本信息，只保留
+                // 个血量变动文本…就是 2 代求解器的收起效果". The default (全面) must keep 1.1.0's
+                // behaviour; the new 极简 setting must hide the left strip while collapsed, keep the
+                // tab's HP line, and leave no invisible click targets behind.
+                boolean wasBrief = sts1solver.ui.CollapseBrief.brief();
+                boolean wasCollapsed = sts1solver.ui.Panel.collapsed();
+                SpriteBatch sb = new SpriteBatch();
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9324L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Bash"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Gameplay.reset();
+                    Gameplay.solveLive();
+                    String hp = Gameplay.briefHpText();
+                    Log.info("  S324 hp line: [" + hp + "] loss=" + Gameplay.briefHpLoss()
+                            + " hasPlan=" + (Gameplay.currentPlan() != null));
+                    Probe.check(!hp.isEmpty() && hp.indexOf("HP") >= 0,
+                            "a solved fight has one HP line for the collapsed tab", hp);
+
+                    // 全面 (the default): collapsing leaves the strip exactly as 1.1.0 had it.
+                    sts1solver.ui.CollapseBrief.pin(Boolean.FALSE);
+                    sts1solver.ui.Panel.setCollapsed(true);
+                    Probe.check(sts1solver.ui.Panel.stripVisible(),
+                            "全面: the collapsed panel still draws the route strip", "");
+
+                    // 极简: the strip goes, the tab draws, and the strip's click targets go with it.
+                    sts1solver.ui.CollapseBrief.pin(Boolean.TRUE);
+                    Probe.check(!sts1solver.ui.Panel.stripVisible(),
+                            "极简: the collapsed panel drops the route strip", "");
+                    sts1solver.ui.Panel.render(sb, Gameplay.lines());
+                    int pills = sts1solver.ui.Panel.pillCount();
+                    boolean grip = sts1solver.ui.Panel.gripRect() != null;
+                    Log.info("  S324 collapsed: pills=" + pills + " grip=" + grip);
+                    Probe.check(pills == 0 && !grip,
+                            "极简: no invisible pills or grip stay clickable", "");
+
+                    // Expanding brings everything back.
+                    sts1solver.ui.Panel.setCollapsed(false);
+                    Probe.check(sts1solver.ui.Panel.stripVisible(),
+                            "极简: expanding brings the strip back", "");
+
+                    // The chip is the switch, saved to settings.txt, and its value says which side.
+                    sts1solver.ui.CollapseBrief.pin(null);
+                    sts1solver.ui.CollapseBrief.write(false);
+                    String fullLabel = sts1solver.ui.CollapseBrief.label();
+                    sts1solver.ui.Panel.activate("brief");
+                    String briefLabel = sts1solver.ui.CollapseBrief.label();
+                    boolean stored = sts1solver.ui.CollapseBrief.brief();
+                    sts1solver.ui.Panel.activate("brief");
+                    String backLabel = sts1solver.ui.CollapseBrief.label();
+                    Log.info("  S324 labels: " + fullLabel + " -> " + briefLabel + " -> "
+                            + backLabel + " stored=" + stored);
+                    Probe.check("全面".equals(fullLabel) && "极简".equals(briefLabel)
+                                    && fullLabel.equals(backLabel) && stored,
+                            "the 收起模式 chip flips 全面/极简 and saves it", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S324 ran without throwing", String.valueOf(t));
+                } finally {
+                    sts1solver.ui.CollapseBrief.pin(null);
+                    sts1solver.ui.CollapseBrief.write(wasBrief);
+                    sts1solver.ui.Panel.setCollapsed(wasCollapsed);
+                    try { sb.dispose(); } catch (Throwable ignored) {}
+                    try { Gameplay.reset(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+
         Probe.core("S100 m16202-4: the panel shows card and potion NAMES, not engine ids",
                 new Runnable(){
             @Override
@@ -9262,8 +9337,9 @@ public final class Probe {
             @Override
             public void run() {
                 // B143 (user m10519): "stop" is gone (solve itself stops), "growth" is new.
+                // 1.7.13: "brief" is the 收起模式 chip (全面 / 极简), player request 2026-11-30.
                 String[] expected = {"solve", "step", "auto", "seconds",
-                        "nodes", "pace", "potion", "growth", "collapse", "hide"};
+                        "nodes", "pace", "potion", "growth", "brief", "collapse", "hide"};
                 boolean same = sts1solver.ui.PanelLayout.IDS.length == expected.length;
                 for (int i = 0; same && i < expected.length; i++) {
                     same = expected[i].equals(sts1solver.ui.PanelLayout.IDS[i]);

@@ -8,13 +8,14 @@ package sts1solver.ui;
  * headless test can prove the layout (disjoint buttons, correct hit tests, collapsed hides them).
  *
  * <p>1.1.0 (user m01372): the panel is no longer a 2 x 5 grid of identical buttons. It is four bands
- * stacked top to bottom -- <b>action</b> (one full-width primary + a two-up row), <b>params</b> (five
- * chips in two rows), <b>status</b> (three rows drawn by the renderer), and a <b>foot</b> (scale
- * label + 收起 / 隐藏). The band heights below are the only place those numbers live; every rect is
- * derived from them, so the panel background, the buttons and the hit tests can never drift apart.
+ * stacked top to bottom -- <b>action</b> (one full-width primary + a two-up row), <b>params</b> (six
+ * chips in two three-up rows, since 1.7.13), <b>status</b> (three rows drawn by the renderer), and a
+ * <b>foot</b> (scale label + 收起 / 隐藏). The band heights below are the only place those numbers
+ * live; every rect is derived from them, so the panel background, the buttons and the hit tests can
+ * never drift apart.
  *
  * <p>The button <em>ids</em> did not change: only where each one sits. "solve" is the primary,
- * "step"/"auto" are the two-up row, "seconds"/"nodes"/"pace"/"potion"/"growth" are chips, and
+ * "step"/"auto" are the two-up row, "seconds"/"nodes"/"pace"/"potion"/"growth"/"brief" are chips, and
  * "collapse"/"hide" are the foot links. Keeping the ids stable keeps every keyboard branch, the
  * settings keys and the gate that lists them working unchanged.
  */
@@ -32,14 +33,16 @@ public final class PanelLayout {
      * <p>B143 (user m10519): "stop" is gone as well -- "solve" already stops a running search when
      * clicked (its label says so), so the button only offered a second way to do the same thing.
      * "growth" is new: it flips whether out-of-combat gains (gold, max HP, permanent damage,
-     * upgrades, potions) are priced into the score.
+     * upgrades, potions) are priced into the score. 1.7.13 adds "brief": what 收起 leaves on
+     * screen -- the full strip (全面) or one HP line (极简) -- after a player asked for the STS2
+     * solver's collapse (see {@link CollapseBrief}).
      */
     public static final String[] IDS = {
-            "solve", "step", "auto", "seconds", "nodes", "pace", "potion", "growth", "collapse",
-            "hide"};
+            "solve", "step", "auto", "seconds", "nodes", "pace", "potion", "growth", "brief",
+            "collapse", "hide"};
 
     /**
-     * Button labels, same order (seconds/nodes/pace/potion/growth/hide/auto are overridden with live state).
+     * Button labels, same order (seconds/nodes/pace/potion/growth/brief/hide/auto are overridden with live state).
      *
      * <p>"pace" is P2-14: autoplay used to run at whatever speed the engine allowed, which measured
      * 1.3 s for a whole fight; the button cycles the per-action delay.
@@ -50,7 +53,7 @@ public final class PanelLayout {
      */
     public static final String[] LABELS = {
             "计算", "半自动/全自动", "自动出牌", "秒数", "节点", "节奏", "药水", "收益",
-            "收起", "隐藏"};
+            "收起", "收起", "隐藏"};
 
     /** Left/right inset of every band, in game units before scale. */
     private static final float PAD = 10.0f;
@@ -151,7 +154,7 @@ public final class PanelLayout {
     private static final float ROW2_OFF = PRIMARY_OFF + PRIMARY_H + INNER_GAP;
     /**
      * 1.1.0 (user m04872 "y轴太长了"): the "参数" caption band is gone. It was 30 units of vertical
-     * space -- a 22 unit band plus an 8 unit gap -- spent on the single word 参数, above five chips
+     * space -- a 22 unit band plus an 8 unit gap -- spent on the single word 参数, above the chips
      * whose own captions ("秒数" "节点") already say what they are. Dropping it moves the chips up
      * against the action rows, where they read as one block with them.
      */
@@ -160,10 +163,10 @@ public final class PanelLayout {
 
     /** Width of one of the two buttons in the two-up row. */
     private static final float HALF_W = (WIDTH - 2.0f * PAD - INNER_GAP) / 2.0f;
-    /** Width of one chip in the first (three-up) chip row. */
-    private static final float CHIP3_W = (WIDTH - 2.0f * PAD - 2.0f * CHIP_GAP) / 3.0f;
-    /** Width of one chip in the second (two-up) chip row. */
-    private static final float CHIP2_W = (WIDTH - 2.0f * PAD - CHIP_GAP) / 2.0f;
+    /** Width of one chip. Both chip rows are three-up (1.7.13 added the sixth chip). */
+    private static final float CHIP_W = (WIDTH - 2.0f * PAD - 2.0f * CHIP_GAP) / 3.0f;
+    /** Chips per row: three, so the two rows line up on the same columns. */
+    private static final int CHIPS_PER_ROW = 3;
     /**
      * Width of one foot button (收起 / 隐藏).
      *
@@ -202,7 +205,7 @@ public final class PanelLayout {
     /** First chip index in {@link #IDS}. */
     private static final int CHIP_FIRST = 3;
     /** Number of chips. */
-    private static final int CHIP_COUNT = 5;
+    private static final int CHIP_COUNT = 6;
     /**
      * The buttons that stay live while the panel is collapsed (1.1.0, user m06251): 计算 and
      * 自动出牌. Order matters -- slot 0 draws and hit-tests on the left.
@@ -331,16 +334,14 @@ public final class PanelLayout {
         return new float[]{x, y, HALF_W * scale, ROW2_H * scale};
     }
 
-    /** One param chip, by chip slot 0..4 (秒数 / 节点 / 节奏 / 药水 / 收益). */
+    /** One param chip, by chip slot 0..5 (秒数 / 节点 / 节奏 / 药水 / 收益 / 收起). */
     public static float[] chipRect(int slot, float screenWidth, float screenHeight, float scale) {
-        boolean firstRow = slot < 3;
-        float w = firstRow ? CHIP3_W : CHIP2_W;
-        int col = firstRow ? slot : slot - 3;
-        float x = x0(screenWidth, scale) + PAD * scale + col * (w + CHIP_GAP) * scale;
-        float rowTop = firstRow
-                ? CHIPS_OFF : CHIPS_OFF + CHIP_H + CHIP_GAP;
+        int row = slot / CHIPS_PER_ROW;
+        int col = slot % CHIPS_PER_ROW;
+        float x = x0(screenWidth, scale) + PAD * scale + col * (CHIP_W + CHIP_GAP) * scale;
+        float rowTop = CHIPS_OFF + row * (CHIP_H + CHIP_GAP);
         float y = y0(screenHeight, scale) - (rowTop + CHIP_H) * scale;
-        return new float[]{x, y, w * scale, CHIP_H * scale};
+        return new float[]{x, y, CHIP_W * scale, CHIP_H * scale};
     }
 
     /** The status block rect {x, y, w, h} the renderer paints the three rows into. */
