@@ -148,3 +148,42 @@ SPLIT replay: monster group 1 -> 3 at step 5 (turn 3)
 在噪声范围内；换来的是一切"最后一击"效果（充能球被动/激发、DoT 收尾、动作链伤害）不再被预测漏掉。
 
 教训：**性能测量必须在正确性修复之后做**——之前"33% 空转 update"里有 1 次/节点是必要的"落效果"tick。
+
+## 1.9 第一刀（2026-12-04）：fork 共享卡片展示
+
+上面 15–25% 的 fork 占比是 `-Mode cost-*` 的 update 分母口径；**wall-clock 口径**（最近一次 20k 门禁）
+已经变成 fork 58%、apply 25%。修正性的 B192/B213（Spine 隔离、CharStat 复制）又把每叉抬高了一截。
+所以 1.9 的第一杠杆是 fork。
+
+新增探针 **`-Mode cost-fields`**：同一场（30 张真实牌组 + 3 怪）在同一个 JVM 里交替 fork，用
+per-root/per-field 归因。第一次测量（20 forks）：
+
+| root/field | 对象/20 forks | 占 fork |
+|---|---:|---:|
+| `AbstractPlayer#masterDeck` | 11800（590/叉） | 最大单项 |
+| `AbstractPlayer#drawPile` | 8980（449/叉） | 第二 |
+| `AbstractPlayer#hand` | 2940（147/叉） | |
+| `MapRoomNode#room` | 4920（246/叉） | |
+| 卡片展示字段合计（description/8+ Color/hb/keywords/tags/…） | ~700/叉 | ~40% 对象 |
+
+改动：`Cloner.sharePresentation` + `World.fork` 开启；`ClonePolicy.shareFieldOnFork` 只共享
+`AbstractCard` 的 `description` / `glowList` / `cardsToPreview` / `hb` / `uuid` / 全部 `Color`。
+`keywords`/`tags` **不共享**（mod 可能按它们分支，属于语义字段）。`World.captureLive` 仍全深拷，
+所以实机对象永远不进入共享。回滚键 `search.shareCardPresentation=off`。
+
+结果（同一夹具，3 轮交替取最小值）：
+
+| 指标 | copy | share | 变化 |
+|---|---:|---:|---:|
+| 干净 fork | 296.2 µs/叉 | 214.2 µs/叉 | **1.38×** |
+| 20k 搜索（S334） | 7640 ms | 6858 ms | **−10.2%** |
+| `masterDeck` 对象 | 11800/20叉 | 2260/20叉 | −81% |
+| `drawPile` 对象 | 8980/20叉 | 1740/20叉 | −81% |
+| `hand` 对象 | 2940/20叉 | 640/20叉 | −78% |
+
+门禁：新增 **S334**（copy/share 的 win、score、HP、回合数、动作/选牌序列必须一致，uuid 除外——
+它本来就是 fork-local）；S283 **165/0**；S51/S101/S66/S255/S287 全绿。
+
+下一个杠杆（尚未做）：SpineIsolation 约 50 µs/叉（~17% fork）、`room` 246 对象/叉、
+mod 卡片字段（`baseValueModifiers`/`cardModifiers`/`multiCardPreview`）。F8/F9 仍是 1.8 计划里
+没建的两块硬夹具，做第二个杠杆前应先补上，避免只对 F2/F4 过拟合。

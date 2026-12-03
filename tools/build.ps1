@@ -122,12 +122,14 @@ try {
         "build.utc=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))"
         "build.pid=$PID"
     )
-    Set-Content -Path (Join-Path $classesDir 'sts1solver-build.txt') -Value $stamp -Encoding ascii
+    Set-Content -Path (Join-Path $classesDir 'spirepilot-build.txt') -Value $stamp -Encoding ascii
     # The version is read at runtime from ONE place: ModTheSpire.json. A separate generated copy sits
     # in the jar because many mods ship a root ModTheSpire.json and getResourceAsStream("/ModTheSpire.json")
     # returns whichever jar the classloader reaches first -- the 1.0.0 report bundle printed another
     # mod's "5.56.0" for exactly that reason.
-    $mtsVersion = (Get-Content (Join-Path $resDir 'ModTheSpire.json') -Raw | ConvertFrom-Json).version
+    # The manifest now carries Chinese text. PowerShell 5.1's Get-Content defaults to the ANSI code
+    # page, which mangles UTF-8 and breaks ConvertFrom-Json before the jar is ever built.
+    $mtsVersion = (Get-Content (Join-Path $resDir 'ModTheSpire.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
     Set-Content -Path (Join-Path $classesDir 'spire-pilot.version') -Value $mtsVersion -Encoding ascii -NoNewline
 
     # ZipArchive writes the entries ourselves: CreateFromDirectory on Windows PowerShell stores
@@ -156,10 +158,10 @@ try {
     } finally {
         $check.Dispose()
     }
-    if ($names -contains 'ModTheSpire.json' -and ($names -contains 'sts1solver/SolverMod.class')) {
+    if ($names -contains 'ModTheSpire.json' -and ($names -contains 'spirepilot/SolverMod.class')) {
         Write-Host "Jar       : entries look correct ($($names.Count) entries)"
     } else {
-        throw "jar is missing ModTheSpire.json or sts1solver/SolverMod.class"
+        throw "jar is missing ModTheSpire.json or spirepilot/SolverMod.class"
     }
 
     $finalJar = Join-Path $modDir $jarName

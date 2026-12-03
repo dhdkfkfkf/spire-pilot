@@ -1,10 +1,14 @@
 {
   "modid": "spire-pilot",
-  "name": "Spire Pilot",
-  "author_list": ["dhdkfkfkf"],
-  "description": "Combat solver for Slay the Spire 1: it mirrors the live combat engine into an isolated copy, runs the game's own card, relic, potion and monster code on that copy, and searches the real states. Nothing is re-modelled by hand, so there is no per-card table to keep in sync. Compatibility: works in theory with any mod that adds content (cards, relics, potions, characters, monsters, events) without changing how combat itself resolves. Built-in texture guard: skips or replaces textures that failed to load (the shell-Texture NullPointerException in SpriteBatch.switchTexture) instead of crashing.",
-  "version": "1.8.0",
+  "name": "Spire Pilot — 尖塔领航",
+  "author_list": [
+    "dhdkfkfkf"
+  ],
+  "description": "Spire Pilot 尖塔领航：自动战斗 / 自动出牌 / 战斗求解器。把当前战斗复制到隔离沙盒，运行游戏自己的卡牌、遗物、药水、能力与怪物代码推演，再把路线交回实机逐步执行。支持内容型 Mod；重写战斗规则的 Mod 可能有偏差。与 STS1 Engine Solver 使用不同的 Mod ID，可同时安装，不会覆盖彼此。",
+  "version": "1.8.1",
   "sts_version": "12-18-2022",
   "mts_version": "3.30.0",
-  "dependencies": ["basemod"]
+  "dependencies": [
+    "basemod"
+  ]
 }

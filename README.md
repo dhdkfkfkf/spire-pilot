@@ -161,6 +161,7 @@ draws a fixed banner, which separates "the panel cannot draw" from "there is no 
 
 | 版本 | 主题 |
 |---|---|
+| 1.8.1 | 中文介绍重写与搜索提速（20k 搜索约快 10%） |
 | 1.8.0 | 自适应上界剪枝默认开启（H1）：胜线在手时剪掉不可能超过它的前沿；5 HP 缓冲 |
 | 1.7.13 | 收起模式 chip（全面 / 极简）：极简档收起后隐藏左侧文字，只留一行 HP（玩家请求） |
 | 1.7.12 | 字修 1.0.13：行/前/言灵的新状态进镜像与判等（森/皆/者/佳/唱 是纯数值，无需建模） |
@@ -321,7 +322,7 @@ Known player reports and their status (fixed / waiting for a reproduction / by d
 ## Layout
 
 ```
-src/main/java/sts1solver/
+src/main/java/spirepilot/
   SolverMod.java            mod entry, keys, harness auto-run
   Gameplay.java             solve the live fight, execute with per-step audit
   drive/Driver.java         frame-delta proxy, sound mute, drain, play, end turn, soul pump

@@ -53,7 +53,7 @@ Remove-Item $result -Force -ErrorAction SilentlyContinue
 Snapshot-Preferences
 $java = Join-Path $GameDir 'jre\bin\java.exe'
 $mts = Join-Path $WorkshopDir '1605060445\ModTheSpire.jar'
-$launchArgs = @('-Dsts1solver.instance=wbench', '-jar', $mts, '--skip-launcher', '--mods', 'spire-pilot,basemod', '--skip-intro')
+$launchArgs = @('-Dspirepilot.instance=wbench', '-jar', $mts, '--skip-launcher', '--mods', 'spire-pilot,basemod', '--skip-intro')
 Write-Host ("worker    : " + ($launchArgs -join ' '))
 $wall = Get-Date
 $proc = Start-Process -FilePath $java -ArgumentList $launchArgs -WorkingDirectory $GameDir -PassThru

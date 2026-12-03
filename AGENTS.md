@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `evidence\AUTOTEST-*.log` | 单份可达 16MB | 先用 `grep` 工具拿命中行号（必要时先统计条数再定位），再读命中行 ±20 行；或 `Select-Object -Last 200` |
 | `research\javap\*.txt` | 单个 250–530KB | 按类名/方法名 grep 拿行号 → 只读该段；不要通读转储 |
-| `src\main\java\sts1solver\probe\Probe.java` | 约 580KB | 只按方法定位后 `edit` 定点改，禁止整文件重写/整读 |
+| `src\main\java\spirepilot\probe\Probe.java` | 约 580KB | 只按方法定位后 `edit` 定点改，禁止整文件重写/整读 |
 | `mod\spire-pilot.jar`、`dist\` 产物 | 二进制 | 不读内容；用 `jar tf`/`-List` 看条目 |
 
 > 迁移说明：`evidence\` 与 `research\javap\` 都被 `.gitignore` 排除，未随仓库带过来；

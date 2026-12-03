@@ -115,7 +115,7 @@ $cold = @{}
 $wall = Get-Date
 try {
 for ($i = 1; $i -le $Workers; $i++) {
-    $launchArgs = @(('-Dsts1solver.instance=wp' + $i), '-jar', $mts, '--skip-launcher', '--mods', 'spire-pilot,basemod', '--skip-intro')
+    $launchArgs = @(('-Dspirepilot.instance=wp' + $i), '-jar', $mts, '--skip-launcher', '--mods', 'spire-pilot,basemod', '--skip-intro')
     Write-Host ('worker    : wp' + $i + ' ' + ($launchArgs -join ' '))
     $procs += Start-Process -FilePath $java -ArgumentList $launchArgs -WorkingDirectory $GameDir -PassThru
 }

@@ -5,6 +5,95 @@
 
 ---
 
+## 2026-12-03 上游 1.0.4–1.0.25 回移（B192–B230）
+
+分叉点仍是上游 `6053acc`（1.0.3）。逐条对账上游之后到 1.0.25 的修复，把仍存在于本仓库的 18 条缺陷回移；
+纯 P8/P9 药水档 UI、暂停续算、SL 快照仍是功能缺口，不在本次范围。
+
+**隔离/纹理/统计**
+- B192：新增 `StaticEntities`（按声明类型接管只被静态字段持有的战斗实体）、`SpineIsolation`（克隆体自己的
+  Skeleton/AnimationState）、`StaticWatch` 改为先按名字收 32 个状态字段；`Digest` 追加 `sc=` 指纹。
+- B201/B217：新增 `SandboxArt`（登记/释放窗口内 `TextureAtlas`）与 `SandboxImage`（窗口内
+  `ImageMaster.loadImage` 复用缓存）。
+- B213/B214：`ClonePolicy` 复制 `CharStat`、只共享 `runs`；新增 `CharStatGuard` 每窗口快照/回写；
+  新增 `DeathQuiet` 在沙盒窗口内跳过 `new DeathScreen`。
+
+**搜索/计划**
+- B216：`Solver.netHpValue` 有符号；score/compare 不再 `max(0)` 截断；`netHpLoss` 保留为显示口径。
+- B200/B203：选项去重改用 `CardPrint`；计划记录了状态而屏上没有同状态副本时拒绝整步，不再裸 id 兜底。
+- B219：`finishLine` 结算动作队列并把补出来的答案写回 Action；新增 `BossSplit` 处理 A20 三幕双 BOSS；
+  REWARD 空答案改走「跳过」。
+- B215：`sortDeferred` 按「停放层 + 前两个动作」分桶轮转；出生噪声按上游默认 300
+  （`search.lineNoise=0` 可回退纯 rank）。S330 是已否决的 H3 否定实验（H3 默认 off），
+  它在个别种子上掉分是实验本身的结论，不作为本回移的回归。
+- B228：药水档份额遇到 `DeepBudget.UNLIMITED` 时原样下传。
+
+**执行/UI**
+- B222：药水总开关进入 `PlanCache.key`，`submitPotion` 执行前再校验一次。
+- B226：只有 `lineFinished || win` 的答案才入计划缓存，`cacheFits` 同样拒绝半截线。
+- B210：结束回合风险闸门按 `max(chainCount(choice), chainCount(screenKinds))` 计屏，空答案也算一屏。
+- B207：每步没有答案时清掉上一步残留的答案链。
+- B212：同一屏以相同选项连续重开 3 次就停；`!complete` 时点名失败步骤。
+- B211：离开战斗防抖（≥6 帧且 ≥250ms）；同一房间重进不清路线；战斗结束保留路线，换房间才清。
+- B209：选牌屏等 `autoplaySelectMinOpenMs`（默认 250ms）再点，按屏计时。
+- B220-3：自动模式不再因结束回合风险 STOP；手动仍二次确认。
+
+**门禁**：新增 S331（B216 有符号净值）、S332（B203 状态不符拒绝）、S333（B220-3 自动模式 ALLOW）；
+P0-2a 的自动模式期望同步改为 ALLOW。
+**验证**：`BUILD OK`（169 源文件）；聚焦 `S331,S332,S333,S226,S237,S250,S255,S257,S268-S272` →
+84/0；镜像/搜索 `S66,S101,S139,S232,S283` 通过；`S329` H1 正向通过（F4/9301
+`9983964=9983964`，真实三幕牌组 `9977989=9977989`）；`S330` 是已否决的 H3 否定实验
+（H3 默认 off），它的 FAIL 是设计内结论，不是本次回移的回归。
+
+## 2026-12-04 包名/工坊身份隔离 + 中文简介重写
+
+**问题**：本项目与上游 STS1 Engine Solver 的 `modid`（`spire-pilot` vs `sts1-engine-solver`）、
+工坊条目（`3841766487` vs `3839053516`）和 jar 名原本就不同，但两边 Java 包名都是 `sts1solver`，
+测试夹具都是 `demoMod`。ModTheSpire 把所有 mod 装进同一套类路径，同包同名类只能活一份，于是
+两个模组同时安装时会互相顶掉（表现为「我们的面板弹不出来 / 像覆盖了他的项目」）。
+
+**改动**：
+- 源码包 `sts1solver` → `spirepilot`（169 个文件；含全限定字符串、`Class.forName`、系统属性名）。
+- 测试夹具 `demoMod` → `spirepilot.demo`（连目录一起移动；`Statics`/`Probe`/`ModStatics` 的镜像键同步）。
+- `tools/build.ps1` 的入口检查改为 `spirepilot/SolverMod.class`，并显式用 `-Encoding UTF8` 读
+  `ModTheSpire.json`（中文 manifest 在 PowerShell 5.1 的 ANSI 默认编码下会解析失败）。
+- `tools/worker-*.ps1` 的 `-Dspirepilot.instance` 同步；`README.md`/`AGENTS.md` 的路径同步。
+- `resources/ModTheSpire.json`、`dist/workshop/mod/`、`dist/workshop-ws/content/` 三份 manifest
+  统一为 `spire-pilot` / `Spire Pilot — 尖塔领航` / 1.8.0；工坊 `config.json` 的 title 改为
+  `Spire Pilot 尖塔领航 · 自动战斗 / 战斗求解器`，tags 加 `Gameplay`/`QoL`，description 重写为
+  3756 字节的原创中文版（与 `description-bbcode.txt` 逐字节一致），并在首行保留
+  「自动战斗 · 自动出牌 · 战斗求解器」搜索词。
+- 工坊 `content/spire-pilot.jar` 同步为最终 jar（旧包里还是 `sts1solver`/`demoMod`）。
+
+**验证**：
+- `unzip -l mod/spire-pilot.jar` 顶层包只剩 `spirepilot`；上游 jar 顶层为 `sts1solver`/`demoMod`。
+- 同时安装两边的 jar，`run.ps1 --mods "spire-pilot,sts1-engine-solver,basemod"`：日志同时出现
+  `=== spire-pilot loaded` 与 `=== sts1-engine-solver loaded`；S334 **3/0**。
+- 重命名后聚焦门禁 `S51,S66,S101,S193,S194,S255,S287,S334` → **68/0**。
+- 我们的启动日志仍有 `config: panel registered`；面板只在战斗内显示（`PhaseGate.fighting()`），
+  战斗外不出现是设计。
+
+**未做**：没有改版本号/上传工坊；工坊条目 ID 本来就是我们自己的，不存在覆盖上游条目。
+
+## 2026-12-04 1.9 吞吐第一刀：fork 共享卡片展示
+
+新增 `-Mode cost-fields`（`CostProbe` + `Cloner.diagnose`）做 per-root/per-field 归因。30 张真实牌组 +
+3 怪的 20 叉测量：`masterDeck` 11800 对象（590/叉）、`drawPile` 8980（449/叉）、`hand` 2940（147/叉）、
+`room` 4920（246/叉）；卡片展示字段（description / 8+ Color / hb / keywords / tags / …）约 700 对象/叉。
+
+改动：`Cloner` 新增 `sharePresentation`，`World.fork` 打开；`ClonePolicy.shareFieldOnFork` 只共享
+`AbstractCard` 的 `description` / `glowList` / `cardsToPreview` / `hb` / `uuid` / 全部 `Color`。
+`keywords`/`tags` 不共享（语义字段，mod 可能分支）；`World.captureLive` 仍全深拷，实机不进入共享。
+回滚 `search.shareCardPresentation=off`。
+
+结果：干净 fork **296.2 → 214.2 µs/叉（1.38×）**；20k 搜索（S334）**7640 → 6858 ms（−10.2%）**，
+score/HP/回合数/动作序列一致；`masterDeck`/`drawPile`/`hand` 对象分别 −81% / −81% / −78%。
+门禁：新增 **S334**；S283 **165/0**；S51/S101/S66/S255/S287 全绿。详细数字见 `docs/PERF.md` 的
+「1.9 第一刀」。
+
+下一个杠杆（尚未做）：SpineIsolation ~50 µs/叉、`room` 246 对象/叉、mod 卡片字段；并先补 F8/F9
+（成长/回血、双意图）硬夹具，避免只对 F2/F4 过拟合。
+
 ## M-3 白名单（✅ 已安装，118/0）
 
 用户这套安装（19 mod）里有 9 个 mod 战斗钩子（Ninja 6、MintySpire 1、RelicStats 1，另有重复计数），
