@@ -319,6 +319,12 @@ public final class Synthetic {
         AbstractDungeon.shuffleRng = new Random(s * 13 + 11);
         AbstractDungeon.cardRandomRng = new Random(s * 13 + 12);
         AbstractDungeon.miscRng = new Random(s * 13 + 13);
+        // libGDX's process-wide RNG, behind MathUtils.random()/randomBoolean(): the mirror table
+        // swaps it per fork, but a fixture that never seeds it inherits whatever the live session
+        // left there. Two launches of the same spec would then start from different streams as
+        // soon as a card or effect calls MathUtils.random -- the one remaining way a "same seed"
+        // fixture can disagree with itself across runs.
+        com.badlogic.gdx.math.MathUtils.random.setSeed(s * 13 + 14);
     }
 
     private static void applyScalars(Spec spec) {

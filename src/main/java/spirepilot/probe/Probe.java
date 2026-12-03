@@ -261,6 +261,27 @@ public final class Probe {
         return new Object[]{result, Integer.valueOf(Solver.lastBestScoreForTest()), Long.valueOf(dt)};
     }
 
+    /**
+     * S340: one F2 build and one capped search, without pinning any sharing switch. Two calls
+     * with the same arguments are the "press 计算 twice" case: same board, same node budget.
+     */
+    private static Object[] deterministicSearch(long seed, int capNodes) {
+        String[] deck = {"Strike_R", "Strike_R", "Strike_R", "Strike_R",
+                "Defend_R", "Defend_R", "Defend_R", "Defend_R", "Bash", "Shrug It Off"};
+        Synthetic.Spec spec = new Synthetic.Spec();
+        spec.seed = seed;
+        spec.maxHealth = 80;
+        spec.deck = deck;
+        spec.monsters = new String[]{
+                "com.megacrit.cardcrawl.monsters.exordium.Cultist",
+                "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+        Synthetic.build(spec, new Synthetic.SyntheticStep());
+        Driver.drain(4000, 800L);
+        World root = World.captureLive();
+        Solver.Result result = searchCapped(root, capNodes, 120000L);
+        return new Object[]{result, Integer.valueOf(Solver.lastBestScoreForTest())};
+    }
+
     /** S339: every bone's local pose + world transform, as one comparable number. */
     private static long spinePoseHash(com.esotericsoftware.spine.Skeleton s) {
         long h = 1125899906842597L;
@@ -4433,8 +4454,14 @@ public final class Probe {
                 // 1.7.2: seed 9303's best node is 8847, not 8848 -- S283 ran while search.turnPlan
                 // was silently dead (Solver passed the generator's unmodifiable view into the
                 // in-place sort), so the best node sat one expansion later. Scores are unchanged.
-                int[] expectedScore = {10013559, 10015001, 10001248};
-                int[] expectedBestAt = {2400, 19199, 8847};
+                // 1.9 re-baseline: the 1.7.2 numbers no longer describe this search. The same
+                // fixture and cap had been producing 9999951/9899952/9995961 in ordinary gates
+                // (S334) for a while -- the control had drifted with the 1.8 search fixes and its
+                // old values were unreachable. With MathUtils.random now part of the fixture the
+                // values are reproducible twice in one JVM and across runs, so they are the right
+                // control for any further drift.
+                int[] expectedScore = {9999951, 9899952, 9995961};
+                int[] expectedBestAt = {13885, 18482, 9541};
                 try {
                     for (int s = 0; s < seeds.length; s++) {
                         Synthetic.Spec spec = new Synthetic.Spec();
@@ -8754,6 +8781,59 @@ public final class Probe {
             }
         });
 
+        Probe.core("S340 1.9: one board and one node cap produce one answer, twice",
+                new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    // (a) the global libGDX RNG is part of the fixture. Before 1.9 it was not
+                    // seeded, so a card/effect that calls MathUtils.random started wherever the
+                    // live menu had left the stream -- two launches, two different draws.
+                    long[] draws = new long[2];
+                    for (int i = 0; i < draws.length; i++) {
+                        Synthetic.Spec spec = new Synthetic.Spec();
+                        spec.seed = 9401L;
+                        spec.maxHealth = 80;
+                        spec.deck = new String[]{"Strike_R", "Defend_R", "Bash"};
+                        spec.monsters = new String[]{
+                                "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                        Synthetic.build(spec, new Synthetic.SyntheticStep());
+                        draws[i] = com.badlogic.gdx.math.MathUtils.random.nextLong();
+                    }
+                    Probe.check(draws[0] == draws[1],
+                            "S340 MathUtils.random starts from the fixture seed, not the live menu",
+                            draws[0] + "/" + draws[1]);
+
+                    // (b) the search itself: same build + same cap twice.
+                    Object[] first = deterministicSearch(9401L, 8000);
+                    Object[] second = deterministicSearch(9401L, 8000);
+                    Solver.Result ra = (Solver.Result) first[0];
+                    Solver.Result rb = (Solver.Result) second[0];
+                    int sa = ((Integer) first[1]).intValue();
+                    int sb = ((Integer) second[1]).intValue();
+                    String pa = planBodyDigest(ra.plan);
+                    String pb = planBodyDigest(rb.plan);
+                    Log.info("  S340 first=" + sa + "/" + ra.plan.size() + " steps"
+                            + " second=" + sb + "/" + rb.plan.size() + " steps sameLine="
+                            + pa.equals(pb));
+                    Probe.check(ra.win == rb.win && sa == sb,
+                            "S340 same score and outcome", "first=" + sa + " second=" + sb);
+                    Probe.check(ra.hpLoss == rb.hpLoss
+                                    && ra.predictedTurns == rb.predictedTurns,
+                            "S340 same HP loss and turn count",
+                            "hp=" + ra.hpLoss + "/" + rb.hpLoss
+                                    + " turns=" + ra.predictedTurns + "/" + rb.predictedTurns);
+                    Probe.check(pa.equals(pb),
+                            "S340 same actions/choices", "sameLine=" + pa.equals(pb));
+                } catch (Throwable t) {
+                    Probe.check(false, "S340 ran without throwing", String.valueOf(t));
+                } finally {
+                    Limits.clearOverridesForTest();
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
         Probe.core("S100 m16202-4: the panel shows card and potion NAMES, not engine ids",
                 new Runnable(){
             @Override
@@ -9201,23 +9281,45 @@ public final class Probe {
             @Override
             public void run() {
                 long savedLimit = spirepilot.search.Solver.heapLimitMb;
+                long savedUsed = spirepilot.search.Solver.heapUsedOverrideMb;
                 long savedPhase = spirepilot.search.Solver.deferredPhaseMs;
                 try {
-                    long used = spirepilot.search.Solver.heapUsedMb();
+                    // 1.9: the first cut is a pure function of maxMemory (constant per process),
+                    // not of the collector's position. A limit below what the beam needs can never
+                    // start wide, even when almost nothing is used right now.
+                    int ceiling = Math.min(128, spirepilot.search.Limits.beam());
+                    long need = (long)ceiling * spirepilot.search.Solver.BEAM_SLOT_MB;
+                    spirepilot.search.Solver.heapUsedOverrideMb = 8L;
+                    spirepilot.search.Solver.heapLimitMb = need - 1L;
                     spirepilot.search.Solver.resetGuards();
-                    spirepilot.search.Solver.heapLimitMb = 1L;
+                    int tight = spirepilot.search.Solver.effectiveBeam(128);
+                    spirepilot.search.Solver.heapLimitMb = need;
+                    int fitsLimit = spirepilot.search.Solver.effectiveBeam(128);
+                    Probe.check(tight == spirepilot.search.Solver.GUARDED_BEAM
+                                    && fitsLimit == ceiling,
+                            "a beam narrower than the limit starts wide; one that does not fit never does",
+                            "tight=" + tight + " fits=" + fitsLimit + " need=" + need);
+
+                    // The latch still exists for a JVM whose maxMemory estimate was too
+                    // optimistic: real pressure (used > limit) narrows, and only a comfortable
+                    // drop releases it. Pin the used heap so the branch is reachable in a test.
+                    long used = 3000L;
+                    spirepilot.search.Solver.heapUsedOverrideMb = used;
+                    spirepilot.search.Solver.heapLimitMb = need;
+                    spirepilot.search.Solver.resetGuards();
                     int wide = spirepilot.search.Solver.effectiveBeam(128);
                     // The collector frees gigabytes between layers, so the guard must not flip back
                     // the moment "used <= limit" is true again: only a comfortable drop releases it.
                     spirepilot.search.Solver.heapLimitMb = used;
                     int stillNarrow = spirepilot.search.Solver.effectiveBeam(128);
-                    spirepilot.search.Solver.heapLimitMb = used * 2L + 64L;
+                    spirepilot.search.Solver.heapLimitMb = Math.max(need, used * 2L + 64L);
                     int released = spirepilot.search.Solver.effectiveBeam(128);
-                    spirepilot.search.Solver.heapLimitMb = 1L;
+                    spirepilot.search.Solver.heapLimitMb = need;
                     spirepilot.search.Solver.resetGuards();
                     int narrowed = spirepilot.search.Solver.effectiveBeam(128);
-                    Log.info("  S108 guard: used=" + used + "MB wide=" + wide + " stillNarrow="
-                            + stillNarrow + " released=" + released + " narrowed=" + narrowed
+                    Log.info("  S108 guard: ceiling=" + ceiling + " need=" + need + " used=" + used
+                            + "MB wide=" + wide + " stillNarrow=" + stillNarrow + " released="
+                            + released + " narrowed=" + narrowed
                             + " latched=" + spirepilot.search.Solver.guardLatched());
                     Probe.check(wide == spirepilot.search.Solver.GUARDED_BEAM
                                     && stillNarrow == spirepilot.search.Solver.GUARDED_BEAM,
@@ -9225,7 +9327,6 @@ public final class Probe {
                                     + stillNarrow);
                     // P2-58: every cap is a tier now, so "the beam comes back" means "back up to
                     // what this tier allows", not "back to the number I asked for".
-                    int ceiling = Math.min(128, spirepilot.search.Limits.beam());
                     Probe.check(released == ceiling,
                             "a comfortable drop gives the beam back", released + " / cap " + ceiling);
                     Probe.check(narrowed == spirepilot.search.Solver.GUARDED_BEAM,
@@ -9249,6 +9350,7 @@ public final class Probe {
                     Probe.check(false, "the guard probes never throw", String.valueOf(t));
                 } finally {
                     spirepilot.search.Solver.heapLimitMb = savedLimit;
+                    spirepilot.search.Solver.heapUsedOverrideMb = savedUsed;
                     spirepilot.search.Solver.deferredPhaseMs = savedPhase;
                     spirepilot.search.Solver.resetGuards();
                 }

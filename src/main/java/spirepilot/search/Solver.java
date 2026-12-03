@@ -498,9 +498,25 @@ public final class Solver {
     public static final int GUARDED_BEAM = 48;
     /** B59: release the narrowed beam only below this percentage of the limit (hysteresis). */
     public static final long GUARD_RELEASE_PCT = 65L;
+    /**
+     * Rough heap a kept World costs at the widest beam, in MB. Measured: beam=128 peaks at
+     * 1.7-2.0GB in a ~500MB JVM, so ~12MB per world; rounded up to 16 so a board with many
+     * powers/effects still fits. Only used to decide, from {@code Runtime.maxMemory()} alone,
+     * whether the configured beam can ever start wide -- see {@link #effectiveBeam(int)}.
+     */
+    public static final long BEAM_SLOT_MB = 16L;
+
+    /**
+     * Test hook (S108): pretend the used heap is this many MB, so the latch branch can be
+     * asserted without allocating gigabytes. Negative means "measure the real JVM".
+     */
+    public static volatile long heapUsedOverrideMb = -1L;
 
     /** Used heap in MB (what the panel can show; the JVM has no cheaper honest number). */
     public static long heapUsedMb() {
+        if (heapUsedOverrideMb >= 0L) {
+            return heapUsedOverrideMb;
+        }
         Runtime rt = Runtime.getRuntime();
         return (rt.totalMemory() - rt.freeMemory()) >> 20;
     }
@@ -521,8 +537,17 @@ public final class Solver {
     }
 
     /**
-     * The beam the truncation code should really use this layer. Pure apart from the heap read, so
-     * a gate can pin `heapLimitMb` and assert both branches without allocating gigabytes.
+     * The beam the truncation code should really use this layer.
+     *
+     * <p>Determinism (1.9): the old rule read the LIVE used heap at every new layer, so the same
+     * board could run 128-wide on one press and 48-wide on the next, purely because the collector
+     * happened to be at a different point. The first cut is now a pure function of
+     * {@code Runtime.maxMemory()} (constant for the process) and the configured beam: if the beam
+     * cannot fit under the soft ceiling, it never starts wide. The live-heap latch below survives
+     * only as an OOM backstop for a JVM whose estimate was too optimistic; a JVM that fits the
+     * beam never reaches it, so normal searches are reproducible.
+     *
+     * <p>A gate can pin {@code heapLimitMb} and assert every branch without allocating gigabytes.
      */
     public static int effectiveBeam(int configured) {
         // P2-58: the beam tier caps whatever a profile asked for (LOW 45, HIGH 96, unlimited 256);
@@ -534,6 +559,11 @@ public final class Solver {
         long limit = effectiveHeapLimitMb();
         if (limit <= 0L || configured < GUARD_MIN_BEAM) {
             return configured;
+        }
+        // Deterministic pre-narrow: maxMemory cannot change while the game runs, so two searches
+        // of one board on this machine always make this choice the same way.
+        if ((long)configured * BEAM_SLOT_MB > limit) {
+            return Math.min(configured, GUARDED_BEAM);
         }
         long used = heapUsedMb();
         if (!guardLatched) {
@@ -551,6 +581,14 @@ public final class Solver {
             return configured;
         }
         return Math.min(configured, GUARDED_BEAM);
+    }
+
+    /** True when the narrowing is the deterministic maxMemory decision, not the live backstop. */
+    public static boolean beamPredictedNarrow(int configured) {
+        int tier = Limits.beam();
+        int beam = Math.min(configured, tier);
+        long limit = effectiveHeapLimitMb();
+        return limit > 0L && beam >= GUARD_MIN_BEAM && (long)beam * BEAM_SLOT_MB > limit;
     }
 
     /**
@@ -5795,7 +5833,17 @@ public final class Solver {
                 }
                 if (beam != this.beamWidth && !this.guardLogged) {
                     this.guardLogged = true;
-                    Log.info("memory guard: beam " + this.beamWidth + " -> " + beam + " (heap " + Solver.heapUsedMb() + "MB over limit " + Solver.effectiveHeapLimitMb() + "MB)");
+                    // 1.9: the old line blamed the heap even when the beam TIER did the narrowing,
+                    // which read as "436MB over limit 2325MB". Name the branch that actually fired.
+                    if (Solver.beamPredictedNarrow(this.beamWidth)) {
+                        Log.info("memory guard: beam " + this.beamWidth + " -> " + beam
+                                + " (" + beam + " x " + Solver.BEAM_SLOT_MB + "MB per slot over limit "
+                                + Solver.effectiveHeapLimitMb() + "MB, maxMemory-derived)");
+                    } else {
+                        Log.info("memory guard: beam " + this.beamWidth + " -> " + beam + " (heap "
+                                + Solver.heapUsedMb() + "MB over limit "
+                                + Solver.effectiveHeapLimitMb() + "MB)");
+                    }
                 }
                 // 1.0.6 (C1): keep one line per action class before filling the beam by score.
                 arrayList2 = Solver.trimBeam(arrayList, beam, Math.min(this.bandOffset, arrayList.size()));
