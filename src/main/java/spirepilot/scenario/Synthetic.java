@@ -120,6 +120,12 @@ public final class Synthetic {
 
         step.note("rng streams", null);
         resetRng(spec);
+        // 1.9 determinism: the run seed is part of the fixture. installRunShell only wrote it when
+        // it was still null, so the FIRST gate in a process decided Settings.seed for every later
+        // fixture (S285 ran with 9301 alone and 7 after the early gates). Combat's RNGs are seeded
+        // separately above, but anything that reads the run seed must see this spec's value, not a
+        // neighbouring gate's.
+        com.megacrit.cardcrawl.core.Settings.seed = Long.valueOf(spec.seed);
 
         step.note("player", null);
         AbstractPlayer player = spec.playerClass == null ? newIronclad("Solver")
@@ -156,7 +162,14 @@ public final class Synthetic {
                 if (r != null) {
                     // instantObtain adds the relic to the player itself; adding it again here would
                     // make every relic fire twice.
-                    r.instantObtain(player, player.relics.size(), false);
+                    //
+                    // 1.9 determinism: getRelic() hands back the LIBRARY'S shared instance, not a
+                    // copy (RelicLibrary.getRelic returns the object stored in sharedRelics /
+                    // redRelics directly). Installing that template made one fixture inherit the
+                    // counter/isDone a previous gate's live fight had left on it. Every other root
+                    // here is freshly built (cards are makeCopy(), monsters are new instances);
+                    // the relic was the one shared object in the fixture.
+                    r.makeCopy().instantObtain(player, player.relics.size(), false);
                 }
             } catch (Throwable t) {
                 Log.warn("relic " + id + " unavailable: " + t);
@@ -200,6 +213,14 @@ public final class Synthetic {
 
         step.note("action manager", null);
         AbstractDungeon.actionManager = new GameActionManager();
+        // 1.9 determinism: a new manager does NOT reset the class's static per-combat counters
+        // (turn, damageReceivedThisCombat/ThisTurn, energyGainedThisCombat, hpLossThisCombat,
+        // playerHpLastTurn, totalDiscardedThisTurn). The game calls clear() when a fight actually
+        // starts, which sets turn = 1 and zeroes them; Synthetic used to skip it, so a fixture
+        // inherited the counts of whichever gate fought last. Neither the board digest nor the
+        // printed RNG counters show those fields, yet cards and powers read them. clear() is the
+        // game's own combat-start reset, not a test hook.
+        AbstractDungeon.actionManager.clear();
 
         step.note("overlay", null);
         AbstractDungeon.overlayMenu = new OverlayMenu(player);
@@ -233,6 +254,15 @@ public final class Synthetic {
         AbstractRoomCompat.startCombat(room, player);
         // Close the music window: dispose every track this build armed and leave the mixer silent.
         spirepilot.mirror.MusicMute.end();
+        // 1.9 determinism: the BUILD's own consumption of libGDX's process-wide RNG is not uniform.
+        // resetRng() seeds it at the start, but setup then draws from it: the first build in a
+        // process initializes CardLibrary and the run shell (which draw), later builds skip both.
+        // Same spec, same board, same Megacrit RNG counters -- yet the captured MathUtils stream
+        // measured different (S285: -4946.../8751... alone, -1417.../1126... after early gates).
+        // The search calls MathUtils.random() in hundreds of places, so its deep outcomes may
+        // change. Seed it once more NOW, when the fixture is finished: everything the search does
+        // starts from this spec's seed, not from setup bookkeeping.
+        com.badlogic.gdx.math.MathUtils.random.setSeed(spec.seed * 13 + 14);
         return player;
     }
 
@@ -436,14 +466,46 @@ public final class Synthetic {
         if (AbstractDungeon.topLevelEffectsQueue == null) {
             AbstractDungeon.topLevelEffectsQueue = new ArrayList<com.megacrit.cardcrawl.vfx.AbstractGameEffect>();
         }
+        // 1.9 determinism: a synthetic fight starts with no VFX in flight. The lists above are
+        // process-wide; leaving the previous gate's effects in them made the fixture depend on what
+        // that gate had just rendered -- they are cloned into the root, processed by the sandbox,
+        // and consume MathUtils.random() while they update. Nothing gameplay-relevant lives in
+        // these four lists (they are AbstractGameEffect only), so clearing them is what a clean
+        // room entry does.
+        AbstractDungeon.effectList.clear();
+        AbstractDungeon.effectsQueue.clear();
+        AbstractDungeon.topLevelEffects.clear();
+        AbstractDungeon.topLevelEffectsQueue.clear();
         if (AbstractDungeon.gridSelectScreen == null) {
             AbstractDungeon.gridSelectScreen =
                     new com.megacrit.cardcrawl.screens.select.GridCardSelectScreen();
         }
+        if (AbstractDungeon.gridSelectScreen.selectedCards != null) {
+            AbstractDungeon.gridSelectScreen.selectedCards.clear();
+        }
+        AbstractDungeon.gridSelectScreen.targetGroup = null;
+        AbstractDungeon.gridSelectScreen.upgradePreviewCard = null;
         if (AbstractDungeon.handCardSelectScreen == null) {
             AbstractDungeon.handCardSelectScreen =
                     new com.megacrit.cardcrawl.screens.select.HandCardSelectScreen();
         }
+        // 1.9 determinism: a selection screen is a MIRRORED ROOT, and closing it does not clear the
+        // pick it held. S337 opens a hand picker, fills it, closes it -- and its selectedCards (a
+        // card from S337's own fixture) plus its open flags stayed in the process-wide screen.
+        // Every later capture cloned them into the search, and the next 20k search answered
+        // 9989956@12731 instead of 9999951@13885 with an identical board digest. A fresh combat
+        // starts with both screens closed and empty.
+        if (AbstractDungeon.handCardSelectScreen.selectedCards != null) {
+            AbstractDungeon.handCardSelectScreen.selectedCards.clear();
+        }
+        AbstractDungeon.handCardSelectScreen.numCardsToSelect = 0;
+        AbstractDungeon.handCardSelectScreen.numSelected = 0;
+        AbstractDungeon.handCardSelectScreen.wereCardsRetrieved = false;
+        AbstractDungeon.handCardSelectScreen.canPickZero = false;
+        AbstractDungeon.handCardSelectScreen.upTo = false;
+        AbstractDungeon.handCardSelectScreen.hoveredCard = null;
+        AbstractDungeon.handCardSelectScreen.upgradePreviewCard = null;
+        AbstractDungeon.handCardSelectScreen.selectionReason = null;
         com.badlogic.gdx.graphics.Color zero = new com.badlogic.gdx.graphics.Color(0.0f, 0.0f, 0.0f, 0.0f);
         if (AbstractDungeon.fadeColor == null) {
             AbstractDungeon.fadeColor = zero;

@@ -268,7 +268,8 @@ mod 卡片字段（`baseValueModifiers`/`cardModifiers`/`multiCardPreview`）。
 
 先量了一次重复性：同一安装包连跑两次 S334（20k、seed 9301–9303），分数/步数逐项相同
 （9999951/49、9899952/48、9995961/39）。搜索本身在一个固定节点预算下已经是确定的；跨运行见过
-的 49 vs 44 步来自不同的构建，不是同一份代码。但还有三处输入不干净：
+的 49 vs 44 步后来证明是**夹具状态**随门禁顺序变化（见 0b），不是同一份代码。输入里有几处
+不干净：
 
 0. **切片搜索不复位 per-search 静态状态（真正让结果随顺序变化的那一条）。**
    `Solver.solve/solvePortfolio` 入口和 `Gameplay.beginSearchAudit` 都会 `resetGuards()`，但探针
@@ -277,12 +278,26 @@ mod 卡片字段（`baseValueModifiers`/`cardModifiers`/`multiCardPreview`）。
    （9869939@11674、9961948@7543），bestAt 正好落回前一轮同 seed 的节点。`TurnPlan`/
    `TargetFocus`/rebuild poison 这些 per-search 决策缓存跨搜索存活，下一条线会接着上一条的
    判断走。现在探针模式下 `Session` 构造即 `resetGuards()`；生产路径本来就由 Gameplay 复位，
-   行为不变（`PotionTieredSession` 的各档仍共享一次计算内的缓存）。
+   行为不变（`PotionTieredSession` 的各档仍共享一次计算内的缓存）。这一条是必要但不充分的。
 
-1. **夹具没 seed libGDX 的全局 RNG。** 镜表按 fork 会交换 `MathUtils.random`，但 `Synthetic`
-   重建盘面时它接着实机主菜单用完的位置走。只要某张卡/效果在战斗里调一次
-   `MathUtils.random()`，同一个 `spec.seed` 在两次启动里就是两条不同的流。`resetRng` 现在按
-   `seed*13+14` seed 它。
+0b. **夹具的“非棋面”状态跨门禁存活（真正让 S285 随顺序变化的那一条）。**
+   修完 0 之后，S285 在完整早期门禁之后仍然是 9989956@12731，而单独跑 / 跟在 S283 后面是
+   9999951@13885。逐项比对：盘面 digest 相同、386 个镜像标量只有 `CardCrawlGame.screenTimer`
+   因时间不同、6 条 Megacrit RNG 计数器相同、`MathUtils.random` 状态相同、所有 solver 静态量
+   在默认值——差异在“capture 会克隆、digest 不打印”的对象里。二分（S3…S270 干净 →
+   S271…S278 脏 → S335/S336/S337 干净 → **S337 单独就脏**）定位到：S337 打开 hand-select 屏、
+   填入一张牌、关屏；`closeCurrentScreen` 不清 `selectedCards`，而
+   `AbstractDungeon.handCardSelectScreen` 是镜像 root，之后每次 capture 都把那张旧牌和开屏
+   标志克隆进搜索。现在 `Synthetic` 在每个夹具开始时把两个选择屏复位成“关闭、空”
+   （`selectedCards`/`targetGroup`/`numSelected`/`canPickZero`/…）。同类的进程级状态一并复位：
+   `GameActionManager.clear()`（per-combat 静态计数）、四个 VFX 列表、
+   `Settings.seed = spec.seed`、`RelicLibrary.getRelic` 的共享模板改 `makeCopy()`。
+
+1. **夹具的 RNG 输入不完整。** 两处：
+   - `MathUtils.random` 是进程级的，`resetRng` 原来没 seed 它；现在按 `seed*13+14` seed。
+   - seed 发生在建盘**开始时**，而 setup 自己会消耗它（首次建盘还会初始化 CardLibrary/run
+     shell）。同一个 spec 在“进程第一次建盘”和“之后的建盘”里，搜索起点的流不同。现在
+     `startCombat` 之后**再 seed 一次**：搜索从 spec 的流开始，不接 setup 的账。
 2. **beam 宽度会读实时堆。** `effectiveBeam` 在每一层读 `heapUsedMb()`：同一盘面可能这次 128 宽、
    下次 48 宽，取决于 GC 停在哪。而且日志把 beam tier（128→96）也写成
    `heap 436MB over limit 2325MB`，把排查引向错误方向。现在：
@@ -299,12 +314,28 @@ mod 卡片字段（`baseValueModifiers`/`cardModifiers`/`multiCardPreview`）。
   另一盘面，score/win/HP/回合数/动作/选牌序列仍相同。
 - **S108** 增加「装不下就永不起宽」分支（`heapUsedOverrideMb` 只给门禁用，避免为了测 latch 去
   分配几个 GB）。
-- **S285** 的 20k 控制重定基：旧 1.7.2 数值（10013559/2400 等）在当前搜索上已不可达，实际值一直
-  是 S334 那组。新控制：9301 = 9999951@13885、9302 = 9899952@18482、9303 = 9995961@9541。
-- 关键验证顺序：先跑完整 S283 矩阵（54 个 20k 单元），再跑 S285 —— 也就是之前复现出 9989956 的
-  顺序。修复后 S285 仍然逐位等于新控制（216/0：S283,S285,S340,S334,S339）；同一安装包另一次
-  独立运行也相同。
+- **S285/S290/S291** 的 20k 控制重定基：旧 1.7.2 数值在当前搜索上已不可达。新控制：
+  9301 = 9999951@13885、9302 = 9899952@18482、9303 = 9995961@9541。
+- 关键验证顺序（都曾复现出 9989956/9869939/9961948）：
+  - `S337 → S285`：修复前脏，修复后三个 seed 全部逐位等于新控制。
+  - `S283 → S285`（54 个 20k 单元）：216/0。
+  - **完整早期门禁（S3…S278，含 S335–S339）→ S285**：三个 seed 全部通过（此前是 0/3）。
+  - 完整早期门禁 + S285/S289/S290/S291/S334/S340/S108 → **292/0**。
 
 注意：「自动」预算仍是**墙钟**（12s 或按怪物/血量算），两次按计算拿到的节点数可以不同，计划也
 可能不同——这是预算语义，不是搜索不确定。要可复现选「无限」（秒数 0）：它按收敛/前沿耗尽停止，
 没有时钟参与。
+
+## 1.9 第五刀（未做）：为什么写时复制/持久化牌堆停在这里
+
+`-Mode cost-fields`（share+deck+spine 之后）剩下的对象/叉：`drawPile` ≈120（约 35 张牌）、
+`room` ≈243（3 个怪 + `SoulGroup`）、`hand` ≈42、`potions` ≈27，以及每张牌自己的
+`baseValueModifiers`/`keywords`/`tags`/`cardModifiers`/`multiCardPreview` 各一个 `ArrayList`。
+
+它们**全部是战斗会改写的对象**：牌在 `applyPowers`/出牌时改 `damage`/`cost`/`misc`，怪改
+`intent`/`powers`/`moveHistory`，列表被 `add/remove`。镜像的正确性来自“跑真实对象”，所以共享
+的前提是“确定只读”；透明写时复制需要拦截引擎对字段的直接写（Java 做不到），持久化牌堆需要替换
+`CardGroup.group` 这个 `ArrayList`（引擎到处直接 `add/remove`，且列表元素还要映射到本分支的
+克隆）。能做的是继续扩大**只读**白名单（presentation/masterDeck/spine 已吃掉 47.6% fork），
+剩下的每一项都有真实写路径。下一个可行方向是“克隆对象池”（复用已丢弃分支的对象，削 GC）或
+减少 fork 次数，两者都是设计级改动，不在 1.9 这一刀内。

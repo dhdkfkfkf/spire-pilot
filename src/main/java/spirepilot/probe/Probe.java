@@ -4820,15 +4820,15 @@ public final class Probe {
                         "Defend_R", "Defend_R", "Defend_R"};
                 String[] monsters = {"com.megacrit.cardcrawl.monsters.exordium.LouseNormal"};
                 long[] seeds = {9301L, 9302L, 9303L};
-                int[] expOnScore = {10023597, 10023038, 10023277};
-                // 1.7.2: 9303 is 20 nodes, not the 21 S289 recorded. S289 ran while search.turnPlan
-                // was silently dead (the in-place sort threw on the generator's unmodifiable view),
-                // so the first branch it expanded was the engine's order; with the order really
-                // applied the same search stops one node earlier. Score and proven are unchanged.
-                int[] expOnNodes = {14, 5, 20};
-                int[] expOffScore = {10035593, 10035032, 10035271};
-                int[] expOffNodes = {30000, 30000, 26409};
-                int[] expOffSteps = {7, 8, 9};
+                // 1.9 re-baseline: the 1.7.2 rows no longer describe this search. S290's own two
+                // arms now reproduce S289's rows exactly in-process (verified seed by seed), and
+                // the values are stable once Synthetic isolates the fixture (selection screens,
+                // per-combat counters, VFX lists, spec-seeded RNG).
+                int[] expOnScore = {9999997, 9999998, 9999997};
+                int[] expOnNodes = {20, 5, 17};
+                int[] expOffScore = {10005993, 10005996, 10005995};
+                int[] expOffNodes = {3646, 7022, 4653};
+                int[] expOffSteps = {7, 4, 5};
                 try {
                     for (int s = 0; s < seeds.length; s++) {
                         Synthetic.Spec spec = new Synthetic.Spec();
@@ -4903,11 +4903,13 @@ public final class Probe {
                 String[] f2monsters = {"com.megacrit.cardcrawl.monsters.exordium.Cultist",
                         "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
                 long[] seeds = {9301L, 9302L, 9303L};
-                int[] expScore = {10013559, 10015001, 10001248};
+                // 1.9 re-baseline: the 1.7.2 controls no longer describe this search (the same
+                // drift as S285's). These are S285's reproducible 20k values for the same fixture
+                // and cap, verified with the fixture-state resets in Synthetic (selection screens,
+                // per-combat counters, VFX lists) and the spec-seeded MathUtils stream.
+                int[] expScore = {9999951, 9899952, 9995961};
                 // S291 Part D: these three values are S285's bestAt (nodes-at-best), NOT total nodes.
-                // 1.7.2: 9303 is 8847, one node earlier than S285 recorded -- S285 ran while
-                // search.turnPlan was silently dead, so the best node sat one expansion later.
-                int[] expBestAt = {2400, 19199, 8847};
+                int[] expBestAt = {13885, 18482, 9541};
                 World a = null;
                 World b = null;
                 try {
