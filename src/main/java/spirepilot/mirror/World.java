@@ -185,6 +185,9 @@ public final class World {
         // 1.9 throughput: this parent is already a sandbox world, so card presentation objects are
         // ours to share. Capture from live never sets this (the live game keeps its own objects).
         cloner.sharePresentation = spirepilot.search.Limits.shareCardPresentation();
+        // 1.9b: masterDeck is read-only during combat (the draw pile holds makeSameInstanceOf
+        // copies); default on, with its own rollback switch.
+        cloner.shareReadOnlyPools = spirepilot.search.Limits.shareMasterDeck();
         for (int i = 0; i < specs.length; i++) {
             Statics.Spec s = specs[i];
             Object v = cells[i];

@@ -195,21 +195,26 @@ public final class CostProbe {
             spirepilot.util.ConsoleMute.push();
         }
         try {
-            // A/B the presentation-sharing rule in the SAME JVM/fight, alternating the setting.
-            measureForks(live, "copy", false);
-            measureForks(live, "share", true);
+            // A/B the sharing rules in the SAME JVM/fight, alternating the settings.
+            measureForks(live, "copy", false, false);
+            measureForks(live, "share", true, false);
+            measureForks(live, "share+deck", true, true);
             // Clean timing: no per-field diagnostics, 3 alternating rounds, best of each. The
             // alternating order matters: whichever setting runs first pays the JIT/GC warm-up.
             long copyBest = Long.MAX_VALUE;
             long shareBest = Long.MAX_VALUE;
+            long deckBest = Long.MAX_VALUE;
             for (int round = 0; round < 3; round++) {
-                copyBest = Math.min(copyBest, timeForks(live, false));
-                shareBest = Math.min(shareBest, timeForks(live, true));
+                copyBest = Math.min(copyBest, timeForks(live, false, false));
+                shareBest = Math.min(shareBest, timeForks(live, true, false));
+                deckBest = Math.min(deckBest, timeForks(live, true, true));
             }
             double copyUs = usPerFork(copyBest);
             double shareUs = usPerFork(shareBest);
+            double deckUs = usPerFork(deckBest);
             Log.info("FORK clean copy=" + round(copyUs) + "us/fork share=" + round(shareUs)
-                    + "us/fork speedup=" + round(copyUs / Math.max(0.001, shareUs)) + "x");
+                    + "us/fork share+deck=" + round(deckUs) + "us/fork speedup="
+                    + round(copyUs / Math.max(0.001, deckUs)) + "x");
         } finally {
             spirepilot.search.Limits.clearOverridesForTest();
             spirepilot.mirror.Cloner.diagnose = false;
@@ -222,10 +227,12 @@ public final class CostProbe {
         }
     }
 
-    /** Clean fork-loop timing (no diagnostics) for one presentation-sharing setting. */
-    private static long timeForks(World live, boolean sharePresentation) {
+    /** Clean fork-loop timing (no diagnostics) for one sharing combination. */
+    private static long timeForks(World live, boolean sharePresentation, boolean shareDeck) {
         spirepilot.search.Limits.overrideForTest("search.shareCardPresentation",
                 sharePresentation ? "on" : "off");
+        spirepilot.search.Limits.overrideForTest("search.shareMasterDeck",
+                shareDeck ? "on" : "off");
         for (int i = 0; i < 30; i++) {
             forkSink = live.fork();
         }
@@ -236,9 +243,12 @@ public final class CostProbe {
         return System.nanoTime() - t0;
     }
 
-    private static void measureForks(World live, String label, boolean sharePresentation) {
+    private static void measureForks(World live, String label, boolean sharePresentation,
+                                     boolean shareDeck) {
         spirepilot.search.Limits.overrideForTest("search.shareCardPresentation",
                 sharePresentation ? "on" : "off");
+        spirepilot.search.Limits.overrideForTest("search.shareMasterDeck",
+                shareDeck ? "on" : "off");
         for (int i = 0; i < 20; i++) {
             forkSink = live.fork();
         }

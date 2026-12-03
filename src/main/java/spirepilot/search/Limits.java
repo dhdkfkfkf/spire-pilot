@@ -560,6 +560,20 @@ public final class Limits {
     }
 
     /**
+     * 1.9 throughput, second lever: share {@code AbstractPlayer.masterDeck} between a fork and its
+     * parent SANDBOX world. Combat copies the master deck into the draw pile
+     * ({@code CardGroup(masterDeck, DRAW_PILE)} calls {@code makeSameInstanceOf} per card), so the
+     * master deck itself is read-only during a fight; copying it per fork measured ~156 objects and
+     * ~0.3–0.6ms per 20 forks. The capture from the live game still deep-copies it, so the real
+     * deck is never touched. Default on since the 20k A/B and the four-mod suite; a mod that
+     * permanently rewrites the deck DURING combat can opt out with
+     * {@code search.shareMasterDeck=off}.
+     */
+    public static boolean shareMasterDeck() {
+        return yes("search.shareMasterDeck", true);
+    }
+
+    /**
      * H1 (ROADMAP-1.8): drop a frontier node whose best possible score cannot beat the best win
      * already held. Default off; {@code search.adaptiveStop=on} opts in.
      *

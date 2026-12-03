@@ -231,11 +231,22 @@ public final class Probe {
     /** S330 / H3: one capped search with {@code search.adaptiveBeam} pinned either way. */
     /** S334: one F2 search under a given card-presentation sharing setting. */
     private static Object[] presentationSearch(boolean share) {
+        return presentationSearch(share, false, 9301L);
+    }
+
+    /** S334/1.9b: the same search, with master-deck sharing pinned independently. */
+    private static Object[] presentationSearch(boolean share, boolean shareDeck) {
+        return presentationSearch(share, shareDeck, 9301L);
+    }
+
+    /** S334/1.9b: the same search for an explicit seed (cross-seed validation). */
+    private static Object[] presentationSearch(boolean share, boolean shareDeck, long seed) {
         Limits.overrideForTest("search.shareCardPresentation", share ? "on" : "off");
+        Limits.overrideForTest("search.shareMasterDeck", shareDeck ? "on" : "off");
         String[] deck = {"Strike_R", "Strike_R", "Strike_R", "Strike_R",
                 "Defend_R", "Defend_R", "Defend_R", "Defend_R", "Bash", "Shrug It Off"};
         Synthetic.Spec spec = new Synthetic.Spec();
-        spec.seed = 9301L;
+        spec.seed = seed;
         spec.maxHealth = 80;
         spec.deck = deck;
         spec.monsters = new String[]{
@@ -8557,29 +8568,56 @@ public final class Probe {
             @Override
             public void run() {
                 try {
-                    Object[] copy = presentationSearch(false);
-                    Object[] share = presentationSearch(true);
-                    Solver.Result rc = (Solver.Result) copy[0];
-                    Solver.Result rs = (Solver.Result) share[0];
-                    int copyScore = ((Integer) copy[1]).intValue();
-                    int shareScore = ((Integer) share[1]).intValue();
-                    long copyMs = ((Long) copy[2]).longValue() / 1000000L;
-                    long shareMs = ((Long) share[2]).longValue() / 1000000L;
-                    String copyPlan = planBodyDigest(rc.plan);
-                    String sharePlan = planBodyDigest(rs.plan);
-                    Log.info("  S334 copyScore=" + copyScore + " shareScore=" + shareScore
-                            + " copyMs=" + copyMs + " shareMs=" + shareMs
-                            + " sameLine=" + copyPlan.equals(sharePlan)
-                            + " copySteps=" + rc.plan.size() + " shareSteps=" + rs.plan.size());
-                    Probe.check(rc.win == rs.win && copyScore == shareScore,
-                            "S334 score/win unchanged", "copy=" + copyScore + " share=" + shareScore);
-                    Probe.check(rc.hpLoss == rs.hpLoss && rc.predictedTurns == rs.predictedTurns,
-                            "S334 HP loss / turn count unchanged",
-                            "hp=" + rc.hpLoss + "/" + rs.hpLoss + " turns="
-                                    + rc.predictedTurns + "/" + rs.predictedTurns);
-                    Probe.check(copyPlan.equals(sharePlan),
-                            "S334 the plan has the same actions/choices (uuid is fork-local)",
-                            "sameLine=" + copyPlan.equals(sharePlan));
+                    // 1.9b: three seeds, not one. A sharing rule that only keeps seed 9301's line
+                    // identical is not evidence; the roadmap's hard condition is cross-seed.
+                    long[] seeds = {9301L, 9302L, 9303L};
+                    for (int s = 0; s < seeds.length; s++) {
+                        long seed = seeds[s];
+                        Object[] copy = presentationSearch(false, false, seed);
+                        Object[] share = presentationSearch(true, false, seed);
+                        // 1.9b: masterDeck is read-only during combat, so sharing it must change
+                        // neither the line nor the score -- only the object count.
+                        Object[] deck = presentationSearch(true, true, seed);
+                        Solver.Result rc = (Solver.Result) copy[0];
+                        Solver.Result rs = (Solver.Result) share[0];
+                        Solver.Result rd = (Solver.Result) deck[0];
+                        int copyScore = ((Integer) copy[1]).intValue();
+                        int shareScore = ((Integer) share[1]).intValue();
+                        int deckScore = ((Integer) deck[1]).intValue();
+                        long copyMs = ((Long) copy[2]).longValue() / 1000000L;
+                        long shareMs = ((Long) share[2]).longValue() / 1000000L;
+                        long deckMs = ((Long) deck[2]).longValue() / 1000000L;
+                        String copyPlan = planBodyDigest(rc.plan);
+                        String sharePlan = planBodyDigest(rs.plan);
+                        String deckPlan = planBodyDigest(rd.plan);
+                        Log.info("  S334 seed=" + seed + " copyScore=" + copyScore
+                                + " shareScore=" + shareScore + " deckScore=" + deckScore
+                                + " copyMs=" + copyMs + " shareMs=" + shareMs + " deckMs=" + deckMs
+                                + " sameLine=" + copyPlan.equals(sharePlan)
+                                + " deckLine=" + sharePlan.equals(deckPlan)
+                                + " copySteps=" + rc.plan.size() + " shareSteps=" + rs.plan.size()
+                                + " deckSteps=" + rd.plan.size());
+                        Probe.check(rc.win == rs.win && copyScore == shareScore,
+                                "S334 seed=" + seed + " score/win unchanged",
+                                "copy=" + copyScore + " share=" + shareScore);
+                        Probe.check(rc.hpLoss == rs.hpLoss && rc.predictedTurns == rs.predictedTurns,
+                                "S334 seed=" + seed + " HP loss / turn count unchanged",
+                                "hp=" + rc.hpLoss + "/" + rs.hpLoss + " turns="
+                                        + rc.predictedTurns + "/" + rs.predictedTurns);
+                        Probe.check(copyPlan.equals(sharePlan),
+                                "S334 seed=" + seed + " same actions/choices (uuid is fork-local)",
+                                "sameLine=" + copyPlan.equals(sharePlan));
+                        Probe.check(rs.win == rd.win && shareScore == deckScore
+                                        && rs.hpLoss == rd.hpLoss
+                                        && rs.predictedTurns == rd.predictedTurns,
+                                "S334b seed=" + seed + " masterDeck: same score and HP/turns",
+                                "share=" + shareScore + " deck=" + deckScore
+                                        + " hp=" + rs.hpLoss + "/" + rd.hpLoss
+                                        + " turns=" + rs.predictedTurns + "/" + rd.predictedTurns);
+                        Probe.check(sharePlan.equals(deckPlan),
+                                "S334b seed=" + seed + " masterDeck: same actions/choices",
+                                "deckLine=" + sharePlan.equals(deckPlan));
+                    }
                 } catch (Throwable t) {
                     Probe.check(false, "S334 ran without throwing", String.valueOf(t));
                 } finally {

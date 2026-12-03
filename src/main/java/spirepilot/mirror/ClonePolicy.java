@@ -267,6 +267,27 @@ public final class ClonePolicy {
         return isCardPresentation(f);
     }
 
+    /**
+     * 1.9 throughput, second lever: fields that are a READ-ONLY POOL during combat.
+     *
+     * <p>{@code AbstractPlayer.masterDeck} is the one entry today. The game starts a fight by copying
+     * the master deck into the draw pile ({@code CardGroup.initializeDeck} constructs
+     * {@code new CardGroup(masterDeck, DRAW_PILE)} and calls {@code makeSameInstanceOf()} on every
+     * card), so all combat mutations happen on those copies; the master deck is only rewritten
+     * outside a fight (rewards, events, shops). A fork may therefore share its parent sandbox's copy.
+     *
+     * <p>This is a separate switch from card presentation because the risk is different: a mod that
+     * permanently changes the deck DURING combat (a custom upgrade/replace effect) would leak the
+     * change into sibling branches. The capture from the live game never shares (it deep-copies), so
+     * the player's real deck is not at risk either way. Default on since the 20k A/B and the
+     * four-mod suite; {@code search.shareMasterDeck=off} rolls it back.
+     */
+    public static boolean shareReadOnlyPool(Field f) {
+        String owner = f.getDeclaringClass().getName();
+        return owner.equals("com.megacrit.cardcrawl.characters.AbstractPlayer")
+                && "masterDeck".equals(f.getName());
+    }
+
     private static boolean isCardPresentation(Field f) {
         if (!com.megacrit.cardcrawl.cards.AbstractCard.class.isAssignableFrom(f.getDeclaringClass())) {
             return false;

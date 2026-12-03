@@ -187,3 +187,39 @@ per-root/per-field 归因。第一次测量（20 forks）：
 下一个杠杆（尚未做）：SpineIsolation 约 50 µs/叉（~17% fork）、`room` 246 对象/叉、
 mod 卡片字段（`baseValueModifiers`/`cardModifiers`/`multiCardPreview`）。F8/F9 仍是 1.8 计划里
 没建的两块硬夹具，做第二个杠杆前应先补上，避免只对 F2/F4 过拟合。
+## 1.9 第二刀（2026-12-04）：fork 共享 `masterDeck`
+
+第一刀之后，fork 里仍然每叉深拷 `AbstractPlayer.masterDeck`（约 156 对象/叉）。战斗开始时游戏把
+牌组**复制**进抽牌堆（`CardGroup.initializeDeck` → `new CardGroup(masterDeck, DRAW_PILE)` 对每张牌
+调 `makeSameInstanceOf()`），所以战斗中的所有变化都发生在那些副本上，`masterDeck` 在战斗内是只读的；
+只有奖励/事件/商店会在战斗外改写它。
+
+改动：`ClonePolicy.shareReadOnlyPool` 认 `AbstractPlayer#masterDeck`；`Cloner.shareReadOnlyPools`
+由 `Limits.shareMasterDeck()` 控制（**默认 on**，`search.shareMasterDeck=off` 回滚）。`World.captureLive`
+仍全深拷，实机牌组永远不进共享。
+
+`-Mode cost-fields`（同一 JVM、同一场、交替测量，3 轮取最小）：
+
+| 设置 | fork | 相对 copy |
+|---|---:|---:|
+| copy（两刀都关） | 278.7 µs | 1.00× |
+| share（只共享展示） | 202.8 µs | 1.37× |
+| **share + masterDeck** | **155.7 µs** | **1.79×** |
+
+20k 搜索（S334，同一局面、同一分数 9,999,951、同一 49 步计划）：
+
+| 设置 | 20k 墙钟 | 相对 copy |
+|---|---:|---:|
+| copy | 9,147 ms | 1.00× |
+| share | 7,278 ms | −20.4% |
+| **share + masterDeck** | **6,262 ms** | **−31.5%** |
+
+即：第二刀在共享展示之上再省 **14.0%**，两次合计约 **1.46×**（本机同轮噪声较大，看同轮对比）。
+门禁：S334 扩到三个 seed（9301–9303）× 三臂（copy/share/share+deck，win/score/HP/回合数/动作序列必须一致）→ **15/0**。
+共享后对象归因里 `masterDeck` 整项消失，`baseValueModifiers`/`keywords`/`tags` 的每叉对象数也减半
+（只剩余战斗副本的那份）。
+
+下一个杠杆：SpineIsolation 实测 **155.7 → 132.4 µs/叉**（关掉后 share+deck，-15%≈7% 墙钟），
+但要把它变成默认，先得证明沙盒不会再动实机的骨架姿态（AnimationMute 目前只桩掉 AnimationState
+的 setAnimation，Skeleton 的 pose 仍是共享的）。`room` 246 对象/叉与 GC（单次搜索 20–25%）是
+接下来的两个方向。F8/F9 硬夹具仍应先补，避免只对 F2/F4 过拟合。

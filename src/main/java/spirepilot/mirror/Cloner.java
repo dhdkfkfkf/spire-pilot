@@ -132,6 +132,13 @@ public final class Cloner {
      */
     public boolean sharePresentation;
 
+    /**
+     * 1.9b: true when this cloner walks a sandbox fork and may share a READ-ONLY pool with the
+     * parent (currently {@code AbstractPlayer.masterDeck}). Capture from the live game leaves this
+     * false, so the real deck is always deep-copied. Own switch, own gate.
+     */
+    public boolean shareReadOnlyPools;
+
     private final IdentityHashMap<Object, Object> map;
 
     public Cloner() {
@@ -167,12 +174,15 @@ public final class Cloner {
         final boolean[] share;
         /** 1.9: fields a FORK may share with its parent sandbox world (card presentation). */
         final boolean[] shareFork;
+        /** 1.9b: read-only pools a FORK may share (masterDeck), gated by its own switch. */
+        final boolean[] sharePool;
         final byte[] kind;
 
-        Plan(Field[] fields, boolean[] share, boolean[] shareFork, byte[] kind) {
+        Plan(Field[] fields, boolean[] share, boolean[] shareFork, boolean[] sharePool, byte[] kind) {
             this.fields = fields;
             this.share = share;
             this.shareFork = shareFork;
+            this.sharePool = sharePool;
             this.kind = kind;
         }
     }
@@ -185,15 +195,17 @@ public final class Cloner {
             Field[] fields = new Field[n];
             boolean[] share = new boolean[n];
             boolean[] shareFork = new boolean[n];
+            boolean[] sharePool = new boolean[n];
             byte[] kind = new byte[n];
             for (int i = 0; i < n; i++) {
                 Field f = list.get(i);
                 fields[i] = f;
                 share[i] = ClonePolicy.shareField(f);
                 shareFork[i] = ClonePolicy.shareFieldOnFork(f);
+                sharePool[i] = ClonePolicy.shareReadOnlyPool(f);
                 kind[i] = kindOf(f.getType());
             }
-            return new Plan(fields, share, shareFork, kind);
+            return new Plan(fields, share, shareFork, sharePool, kind);
         }
     };
 
@@ -320,7 +332,12 @@ public final class Cloner {
                 } catch (Throwable t) {
                     continue;
                 }
-                if (sharePresentation ? ClonePolicy.shareFieldOnFork(f) : ClonePolicy.shareField(f)) {
+                boolean sharedNow = sharePresentation
+                        ? ClonePolicy.shareFieldOnFork(f) : ClonePolicy.shareField(f);
+                if (!sharedNow && shareReadOnlyPools) {
+                    sharedNow = ClonePolicy.shareReadOnlyPool(f);
+                }
+                if (sharedNow) {
                     try {
                         f.set(copy, v);
                     } catch (Throwable t) {
@@ -358,7 +375,8 @@ public final class Cloner {
                 switch (plan.kind[i]) {
                     case OBJ: {
                         Object v = f.get(o);
-                        if (plan.share[i] || (sharePresentation && plan.shareFork[i])) {
+                        if (plan.share[i] || (sharePresentation && plan.shareFork[i])
+                                || (shareReadOnlyPools && plan.sharePool[i])) {
                             f.set(copy, v);
                         } else {
                             // ALWAYS write, even when the copy walk returns the same reference: a
