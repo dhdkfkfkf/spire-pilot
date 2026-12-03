@@ -145,7 +145,15 @@ public final class SpineIsolation {
 
     // ------------------------------------------------------------------ settings / report
 
-    /** settings.txt {@code mirrorSpine}, default copy; {@code share}/{@code off}/{@code 0} disables. */
+    /**
+     * settings.txt {@code mirrorSpine}.
+     *
+     * <p>Default is now SHARED (no per-clone copy): {@link AnimationMute}'s stub no longer advances
+     * or applies the state, so the shared skeleton is never posed by the sandbox. Set
+     * {@code mirrorSpine=copy} (also {@code on}/{@code 1}/{@code true}/{@code 复制}) to restore the
+     * old per-clone Skeleton + AnimationState; {@code share}/{@code off}/{@code 0} keeps the shared
+     * reference, which is now the default.
+     */
     public static boolean enabled() {
         if (enabledPinned != null) {
             return enabledPinned.booleanValue();
@@ -154,17 +162,17 @@ public final class SpineIsolation {
         if (enabledCached != null && now - enabledAt < SETTINGS_MS) {
             return enabledCached.booleanValue();
         }
-        boolean on = true;
+        boolean on = false;
         try {
             Map<String, String> s = settings();
             String v = s.get("mirrorSpine");
             if (v != null) {
                 String lv = v.toLowerCase(java.util.Locale.ROOT);
-                on = !("share".equals(lv) || "off".equals(lv) || "no".equals(lv)
-                        || "false".equals(lv) || "0".equals(lv) || "\u5173".equals(lv));
+                on = "copy".equals(lv) || "on".equals(lv) || "1".equals(lv)
+                        || "true".equals(lv) || "yes".equals(lv) || "复制".equals(lv);
             }
         } catch (Throwable t) {
-            on = true;
+            on = false;
         }
         enabledCached = Boolean.valueOf(on);
         enabledAt = now;

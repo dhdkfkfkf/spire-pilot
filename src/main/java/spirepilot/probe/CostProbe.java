@@ -196,27 +196,33 @@ public final class CostProbe {
         }
         try {
             // A/B the sharing rules in the SAME JVM/fight, alternating the settings.
-            measureForks(live, "copy", false, false);
-            measureForks(live, "share", true, false);
-            measureForks(live, "share+deck", true, true);
+            measureForks(live, "copy", false, false, false);
+            measureForks(live, "share", true, false, false);
+            measureForks(live, "share+deck", true, true, false);
+            measureForks(live, "share+deck+spine", true, true, true);
             // Clean timing: no per-field diagnostics, 3 alternating rounds, best of each. The
             // alternating order matters: whichever setting runs first pays the JIT/GC warm-up.
             long copyBest = Long.MAX_VALUE;
             long shareBest = Long.MAX_VALUE;
             long deckBest = Long.MAX_VALUE;
+            long spineBest = Long.MAX_VALUE;
             for (int round = 0; round < 3; round++) {
-                copyBest = Math.min(copyBest, timeForks(live, false, false));
-                shareBest = Math.min(shareBest, timeForks(live, true, false));
-                deckBest = Math.min(deckBest, timeForks(live, true, true));
+                copyBest = Math.min(copyBest, timeForks(live, false, false, false));
+                shareBest = Math.min(shareBest, timeForks(live, true, false, false));
+                deckBest = Math.min(deckBest, timeForks(live, true, true, false));
+                spineBest = Math.min(spineBest, timeForks(live, true, true, true));
             }
             double copyUs = usPerFork(copyBest);
             double shareUs = usPerFork(shareBest);
             double deckUs = usPerFork(deckBest);
+            double spineUs = usPerFork(spineBest);
             Log.info("FORK clean copy=" + round(copyUs) + "us/fork share=" + round(shareUs)
-                    + "us/fork share+deck=" + round(deckUs) + "us/fork speedup="
-                    + round(copyUs / Math.max(0.001, deckUs)) + "x");
+                    + "us/fork share+deck=" + round(deckUs) + "us/fork share+deck+spine="
+                    + round(spineUs) + "us/fork speedup="
+                    + round(copyUs / Math.max(0.001, spineUs)) + "x");
         } finally {
             spirepilot.search.Limits.clearOverridesForTest();
+            spirepilot.mirror.SpineIsolation.setEnabledForTest(null);
             spirepilot.mirror.Cloner.diagnose = false;
             spirepilot.mirror.ClonePolicy.legacy = false;
             spirepilot.mirror.Cloner.arrayLegacy = false;
@@ -228,11 +234,14 @@ public final class CostProbe {
     }
 
     /** Clean fork-loop timing (no diagnostics) for one sharing combination. */
-    private static long timeForks(World live, boolean sharePresentation, boolean shareDeck) {
+    private static long timeForks(World live, boolean sharePresentation, boolean shareDeck,
+                                  boolean shareSpine) {
         spirepilot.search.Limits.overrideForTest("search.shareCardPresentation",
                 sharePresentation ? "on" : "off");
         spirepilot.search.Limits.overrideForTest("search.shareMasterDeck",
                 shareDeck ? "on" : "off");
+        spirepilot.mirror.SpineIsolation.setEnabledForTest(
+                shareSpine ? Boolean.FALSE : Boolean.TRUE);
         for (int i = 0; i < 30; i++) {
             forkSink = live.fork();
         }
@@ -244,11 +253,13 @@ public final class CostProbe {
     }
 
     private static void measureForks(World live, String label, boolean sharePresentation,
-                                     boolean shareDeck) {
+                                     boolean shareDeck, boolean shareSpine) {
         spirepilot.search.Limits.overrideForTest("search.shareCardPresentation",
                 sharePresentation ? "on" : "off");
         spirepilot.search.Limits.overrideForTest("search.shareMasterDeck",
                 shareDeck ? "on" : "off");
+        spirepilot.mirror.SpineIsolation.setEnabledForTest(
+                shareSpine ? Boolean.FALSE : Boolean.TRUE);
         for (int i = 0; i < 20; i++) {
             forkSink = live.fork();
         }

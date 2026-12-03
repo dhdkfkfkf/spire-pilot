@@ -2,6 +2,7 @@ package spirepilot.mirror;
 
 import com.esotericsoftware.spine.AnimationState;
 import com.esotericsoftware.spine.AnimationStateData;
+import com.esotericsoftware.spine.Skeleton;
 import com.megacrit.cardcrawl.core.AbstractCreature;
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 import com.megacrit.cardcrawl.monsters.AbstractMonster;
@@ -35,7 +36,27 @@ public final class AnimationMute {
     /** One throwaway state per skeleton data, reused by every sandbox creature of that type. */
     private static final Map<Object, AnimationState> STUBS = new IdentityHashMap<Object, AnimationState>();
 
+    /** 1.9b: proof that the sandbox called the state and the stub kept it off the skeleton. */
+    private static long mutedUpdates;
+    private static long mutedApplies;
+
     private AnimationMute() {
+    }
+
+    /** How many sandbox state updates were suppressed (diagnostics / gate S339). */
+    public static long mutedUpdates() {
+        return mutedUpdates;
+    }
+
+    /** How many sandbox state->skeleton applies were suppressed (diagnostics / gate S339). */
+    public static long mutedApplies() {
+        return mutedApplies;
+    }
+
+    /** Gate hook (S339): start the next measurement from zero. */
+    public static void resetCountersForTest() {
+        mutedUpdates = 0L;
+        mutedApplies = 0L;
     }
 
     /** Mutes every creature of the currently installed (sandbox) world. Never throws. */
@@ -109,6 +130,40 @@ public final class AnimationMute {
         public TrackEntry getCurrent(int trackIndex) {
             TrackEntry e = super.getCurrent(trackIndex);
             return e != null ? e : fallback;
+        }
+
+        /**
+         * 1.9b: never advance the clock. The sandbox does not render, and the state's time is only
+         * read back by {@code SlaverRed.changeState} (which copies it onto a new track); keeping it
+         * frozen is truthful for combat and stops the stub from growing new work per install.
+         */
+        @Override
+        public void update(float delta) {
+            if (SpineIsolation.enabled()) {
+                // mirrorSpine=copy: the sandbox owns its skeleton, so the old animated stub is safe.
+                super.update(delta);
+                return;
+            }
+            ++mutedUpdates;
+        }
+
+        /**
+         * 1.9b: never pose a skeleton while the skeleton is SHARED. {@code AbstractMonster.update()}
+         * and {@code AbstractPlayer.update()} call {@code state.update(dt)} then
+         * {@code state.apply(skeleton)}; {@link ClonePolicy} keeps the whole spine package, so in
+         * shared mode the sandbox skeleton is the parent's (and the root's is the live game's).
+         * Applying the stub would move the LIVE pose. The sandbox never renders, and no base-game
+         * combat code reads the pose, so a no-op is enough -- which is what makes sharing the
+         * skeleton safe. {@code mirrorSpine=copy} restores the old animated behaviour together with
+         * the per-clone skeleton.
+         */
+        @Override
+        public void apply(Skeleton skeleton) {
+            if (SpineIsolation.enabled()) {
+                super.apply(skeleton);
+                return;
+            }
+            ++mutedApplies;
         }
     }
 

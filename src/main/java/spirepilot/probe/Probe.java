@@ -261,6 +261,26 @@ public final class Probe {
         return new Object[]{result, Integer.valueOf(Solver.lastBestScoreForTest()), Long.valueOf(dt)};
     }
 
+    /** S339: every bone's local pose + world transform, as one comparable number. */
+    private static long spinePoseHash(com.esotericsoftware.spine.Skeleton s) {
+        long h = 1125899906842597L;
+        try {
+            h = h * 31 + Float.floatToIntBits(s.getX());
+            h = h * 31 + Float.floatToIntBits(s.getY());
+            for (int i = 0; i < s.getBones().size; i++) {
+                com.esotericsoftware.spine.Bone b = s.getBones().get(i);
+                h = h * 31 + Float.floatToIntBits(b.getX());
+                h = h * 31 + Float.floatToIntBits(b.getY());
+                h = h * 31 + Float.floatToIntBits(b.getRotation());
+                h = h * 31 + Float.floatToIntBits(b.getWorldX());
+                h = h * 31 + Float.floatToIntBits(b.getWorldY());
+            }
+        } catch (Throwable ignored) {
+            // a skeleton we cannot read is the same as a pose we cannot compare
+        }
+        return h;
+    }
+
     private static Solver.Result searchCappedBeam(World root, int capNodes, long deadlineMs,
                                                   boolean adaptive) {
         Limits.overrideForTest("search.adaptiveBeam", adaptive ? "on" : "off");
@@ -3666,6 +3686,113 @@ public final class Probe {
                 } catch (Throwable t) {
                     Probe.check(false, "the lethal end-turn gate ran", String.valueOf(t));
                 } finally {
+                    Gameplay.reset();
+                }
+            }
+        });
+
+        Probe.core("S339 1.9b: a sandbox turn never poses or advances the live skeleton",
+                new Runnable(){            @Override
+            public void run() {
+                // 1.9b makes the per-fork Skeleton copy optional (default shared). The safety
+                // argument is AnimationMute's stub: AbstractMonster/Player.update call
+                // state.update(dt) then state.apply(skeleton), and those are now no-ops, so the
+                // shared skeleton keeps the live pose. This gate runs a real monster turn in a
+                // sandbox with the copy DISABLED and compares the LIVE creature's bone pose and
+                // animation time before/after. It also proves the stub really was called.
+                boolean installed = false;
+                World w = null;
+                boolean pinBefore = spirepilot.mirror.SpineIsolation.enabled();
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9339L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Defend_R", "Bash"};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+                    com.megacrit.cardcrawl.monsters.AbstractMonster live =
+                            AbstractDungeon.getMonsters().monsters.get(0);
+                    java.lang.reflect.Field skelField = spirepilot.reflect.Reflect.find(
+                            com.megacrit.cardcrawl.core.AbstractCreature.class, "skeleton");
+                    com.esotericsoftware.spine.Skeleton skel = skelField == null ? null
+                            : (com.esotericsoftware.spine.Skeleton) spirepilot.reflect.Reflect.get(
+                                    skelField, live);
+                    if (skel == null || skel.getBones().size == 0) {
+                        Probe.check(false, "S339 found a live skeleton with bones", "");
+                        return;
+                    }
+                    skel.updateWorldTransform();
+                    long pose0 = spinePoseHash(skel);
+                    float t0 = live.state == null || live.state.getCurrent(0) == null
+                            ? -1f : live.state.getCurrent(0).getTime();
+                    long apps0 = spirepilot.mirror.AnimationMute.mutedApplies();
+                    long ups0 = spirepilot.mirror.AnimationMute.mutedUpdates();
+                    // Shared-spine mode: the sandbox must rely on the stub, not on a per-fork copy.
+                    spirepilot.mirror.SpineIsolation.setEnabledForTest(Boolean.FALSE);
+                    w = World.captureLive();
+                    w.install();
+                    installed = true;
+                    Driver.begin();
+                    String stateClass = "none";
+                    try {
+                        // Drive the SANDBOX monster's own update directly: the action drain does not
+                        // call it, and calling the group could run on a stale list. This is exactly
+                        // the method that calls state.update(dt) then state.apply(skeleton).
+                        com.megacrit.cardcrawl.monsters.AbstractMonster sm =
+                                AbstractDungeon.getMonsters().monsters.get(0);
+                        stateClass = sm.state == null ? "null" : sm.state.getClass().getName();
+                        for (int i = 0; i < 3; i++) {
+                            sm.update();
+                        }
+                        // Direct threat model: give the stub one update and apply it to the SHARED
+                        // skeleton. If the stub kept the base implementation this is exactly the
+                        // operation that moves the live pose; the no-op must leave it alone.
+                        if (sm.state != null) {
+                            sm.state.update(0.016f);
+                            sm.state.apply(skel);
+                        }
+                        Driver.endTurn(1600L);
+                        Driver.drain(4000, 800L);
+                    } finally {
+                        Driver.end();
+                    }
+                    w.uninstall();
+                    installed = false;
+                    long apps1 = spirepilot.mirror.AnimationMute.mutedApplies();
+                    long ups1 = spirepilot.mirror.AnimationMute.mutedUpdates();
+                    skel.updateWorldTransform();
+                    long pose1 = spinePoseHash(skel);
+                    float t1 = live.state == null || live.state.getCurrent(0) == null
+                            ? -1f : live.state.getCurrent(0).getTime();
+                    boolean poseSame = pose0 == pose1;
+                    boolean stateSame = Float.floatToIntBits(t0) == Float.floatToIntBits(t1);
+                    Log.info("  S339: pinBefore=" + pinBefore + " apps=" + apps0 + "->" + apps1
+                            + " ups=" + ups0 + "->" + ups1
+                            + " stateClass=" + stateClass
+                            + " pose=" + pose0 + "->" + pose1
+                            + " bones=" + skel.getBones().size
+                            + " t=" + t0 + "->" + t1
+                            + " poseSame=" + poseSame + " stateSame=" + stateSame);
+                    Probe.check(apps1 > apps0 && ups1 > ups0,
+                            "the sandbox really called the state update/apply (they were stubbed)",
+                            "apps=" + apps0 + "->" + apps1 + " ups=" + ups0 + "->" + ups1);
+                    Probe.check(stateClass.indexOf("SafeState") >= 0,
+                            "the sandbox creature got the no-op state stub", stateClass);
+                    Probe.check(poseSame,
+                            "the live skeleton pose did not move during the sandbox monster turn", "");
+                    Probe.check(stateSame,
+                            "the live animation clock did not advance during the sandbox turn", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "the shared-spine gate ran", String.valueOf(t));
+                } finally {
+                    if (installed && w != null) {
+                        try { w.uninstall(); } catch (Throwable ignored) { }
+                    }
+                    spirepilot.mirror.SpineIsolation.setEnabledForTest(null);
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                    try { Driver.end(); } catch (Throwable ignored) { }
+                    spirepilot.mirror.AnimationMute.resetCountersForTest();
                     Gameplay.reset();
                 }
             }

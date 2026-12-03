@@ -223,3 +223,32 @@ mod 卡片字段（`baseValueModifiers`/`cardModifiers`/`multiCardPreview`）。
 但要把它变成默认，先得证明沙盒不会再动实机的骨架姿态（AnimationMute 目前只桩掉 AnimationState
 的 setAnimation，Skeleton 的 pose 仍是共享的）。`room` 246 对象/叉与 GC（单次搜索 20–25%）是
 接下来的两个方向。F8/F9 硬夹具仍应先补，避免只对 F2/F4 过拟合。
+
+## 1.9 第三刀（2026-12-04）：共享骨架（SpineIsolation 默认关）
+
+第二刀之后 share+deck 约 156 µs/叉；`SpineIsolation`（每个克隆 `new Skeleton` + `new AnimationState`
++ 逐条 track）是剩下的最大单项。安全前提来自两条：
+
+- 沙盒怪物/玩家的 `update()` 只调 `state.update(dt)` → `state.apply(skeleton)`；全库 javap 扫描确认
+  base game 战斗类没有直接调 `skeleton.setToSetupPose()`（只有 spine 库自身）。
+- `AnimationMute.SafeState` 现在把 `update`/`apply` 都做成 no-op（**只在共享模式**；`mirrorSpine=copy`
+  时仍走原来的真实动画），所以共享的 `Skeleton` 不会被沙盒摆姿势。
+
+`-Mode cost-fields` 四臂同轮（同一 JVM/战斗，3 轮取最小）：
+
+| 设置 | fork | 相对 copy |
+|---|---:|---:|
+| copy（全部关） | 293.9 µs | 1.00× |
+| 共享卡片展示 | 198.7 µs | 1.48× |
+| + masterDeck | 154.0 µs | 1.91× |
+| **+ 共享骨架** | **134.0 µs** | **2.19×** |
+
+即前两刀合计 −47.6%，第三刀再 −13.0%。开关：`mirrorSpine` 默认 **share**；`mirrorSpine=copy`
+完整回滚（同时恢复沙盒的真实 `update/apply`）。`search.shareMasterDeck` 默认 on，`=off` 回滚。
+
+门禁：新增 **S339**——沙盒里驱动怪物 `update()` 并直接对**共享 Skeleton** 调 `stub.update/apply`，
+断言 55 根骨骼的 pose hash（local + world）与实机 state time 均不变、stub 计数增加；`S334` 三 seed ×
+三臂 + S339 → **19/0**；S223/S107/S51/S101/S287 全绿。
+
+下一个量级：GC/分配（单次搜索仍 20–25%），池化 `Choice`/`Node`/`Drain` 与每叉小数组；以及
+`room` 里剩下的 243 对象/叉（MonsterGroup 本身，需另想）。
