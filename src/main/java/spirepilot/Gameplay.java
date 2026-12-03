@@ -586,6 +586,10 @@ public final class Gameplay {
     public static void startQuickSolve() {
         // mnow (user): 「计算」 must be able to recompute. Once per press, bypass the digest cache.
         ignoreCacheOnce = true;
+        // 1.8.3 (audit): a MANUAL 计算 is the only place that grants a fresh quiet-line allowance.
+        // The automatic re-solve below calls startQuickSolve(true), and resetting the counter there
+        // made the documented bound unreachable (every re-solve reset it before the next stop).
+        quietReplans = 0;
         startQuickSolve(false);
     }
 
@@ -605,8 +609,6 @@ public final class Gameplay {
         // must not carry over, even when the cache returns the very same Result instance.
         quietStopPlan = null;
         losingAckPlan = null;
-        // 1.8.2: a manual press also grants a fresh quiet-line re-solve allowance.
-        quietReplans = 0;
         if (deep != null) {
             autoplayArmed = false;
             status = "深度搜索进行中：点「计算」停止";
@@ -2341,10 +2343,21 @@ public final class Gameplay {
         if (kind == null || kind == Driver.SelectionKind.NONE) {
             selectionOpenAt = 0L;
             selectionSig = null;
+            // 1.8.3 (audit): the screen is gone, so a "filled, waiting to be taken" latch from it is
+            // stale. Left set, the NEXT screen's mismatch would be reported as "选牌中：等这一步结算"
+            // and never reach the mismatch/replan branch.
+            if (Driver.selectionRetrying()) {
+                Driver.clearSelectionRetry();
+            }
             return false;
         }
         String sig = kind.name() + '|' + Driver.namesOf(Driver.selectionCandidates());
         if (!sig.equals(selectionSig)) {
+            // A different screen (or a different offer set) owns a different fill; the previous
+            // latch must not gate this attempt.
+            if (selectionSig != null && Driver.selectionRetrying()) {
+                Driver.clearSelectionRetry();
+            }
             selectionSig = sig;
             selectionOpenAt = now();
         }
@@ -3578,6 +3591,12 @@ public final class Gameplay {
         // at this point froze long fights on the end-turn step: the plan said end the turn, the risk
         // gate said STOP, and nothing moved. The plan is the authority in auto mode; the panel still
         // prints the risk row and the log still records the decision.
+        //
+        // 1.8.3: this is no longer the only authority. executeStepInternal has a separate, bounded
+        // recovery for the case that must not be silent -- an end turn that would actually KILL the
+        // player in autoplay starts a re-solve of the live turn (S338). This method still answers
+        // ALLOW for autoplay (S333), deliberately: the recovery lives where the plan can be replaced,
+        // not in the risk policy.
         if (risk == null || !risk.ok) {
             return EndTurnDecision.ALLOW;
         }
@@ -3846,7 +3865,10 @@ public final class Gameplay {
         Gameplay.startQuickSolve(true);
         if (quick == null && !solveQueued) {
             // The search could not start (a screen, a busy engine, a refusal). Leave the caller to
-            // print the plain stop; it will overwrite the status with the real reason.
+            // print the plain stop; it will overwrite the status with the real reason. startQuickSolve
+            // cleared the ack state on the way in, so put the stop back -- otherwise the caller's
+            // "再点一次自动" leads to the same stop with no way to accept it.
+            quietStopPlan = plan;
             return false;
         }
         Log.info("autopilot: quiet line stopped the walk; re-solving the live board (attempt "
@@ -3930,9 +3952,15 @@ public final class Gameplay {
         // executed one after another: the guard below only fires when the LIVE hand can play and
         // the hit is predicted, so a turn that drew only unplayable cards -- or a sandbox that
         // under-predicted the damage -- walked the whole tail into the hit. Stop at the first one.
-        if (step.action != null && step.action.padding && losingAckPlan != plan) {
+        //
+        // 1.8.3 (audit): a route click ("执行到第 N 步") on the padded step IS the player's explicit
+        // request. Treat it as acceptance instead of stopping; otherwise stepTarget keeps the tick
+        // re-entering this branch every frame, logging "autopilot stopped" in a loop.
+        boolean manualWalk = !autopilot && stepTarget > Gameplay.step;
+        if (step.action != null && step.action.padding && losingAckPlan != plan && !manualWalk) {
             quietStopPlan = plan;
-            String why = "这条线只算到能活到的最后一步；后面的「结束回合」只是把战斗推演到结束"
+            stepTarget = -1;
+            String why = "这条线没有算到胜线；后面的「结束回合」只是把战斗推演到结束"
                     + "（会一直掉血），不是胜线";
             // 1.8.2: don't stand there ending the padded turns -- solve the live turn again. The
             // real part of the line has already been played; the board now is the quiet turn.
@@ -3974,6 +4002,7 @@ public final class Gameplay {
                     && Gameplay.playableHandCount() > 0
                     && losingAckPlan != plan) {
                 quietStopPlan = plan;
+                stepTarget = -1;
                 String why = "计划这一回合不出牌，但手上有可打出的牌、结束回合会掉血"
                         + "（局面与计划不一致）";
                 // 1.8.2: in auto mode the recovery is a fresh search on the live board, not a stop
@@ -3985,6 +4014,26 @@ public final class Gameplay {
                         ? "；已自动重算 " + quietReplans + " 次仍没有算出能出牌的线"
                         : "")
                         + "；已停下，点「计算」重算；要按这条线继续，再点一次「自动」");
+                return false;
+            }
+            // 1.8.3: B220-3 removed the "this end turn would kill you" STOP in autoplay because a
+            // stop on the end-turn step froze long fights. The freeze is solved now (the quiet-line
+            // path re-solves the live turn and is bounded), so restore the brake as a RECOVERY for
+            // the one case that must not be silent: the plan's end turn would actually kill the
+            // player. Near-death (hpAfter <= margin) keeps the panel warning and stays allowed in
+            // autoplay -- re-solving on every low-HP turn would turn the fight into a search crawl.
+            // A win/escape line, and a line the player explicitly accepted, are left alone.
+            boolean lethalEndTurn = lastRisk != null && lastRisk.ok && lastRisk.wouldDie;
+            if (autopilot && lethalEndTurn && plan != null && !plan.win && !plan.escaped
+                    && losingAckPlan != plan) {
+                stepTarget = -1;
+                String whyLethal = "结束回合会打出死亡（" + lastRisk.describe() + "）";
+                if (Gameplay.tryQuietReplan(whyLethal)) {
+                    return false;
+                }
+                Gameplay.stopAutopilot(whyLethal + (quietReplans >= QUIET_REPLAN_MAX
+                        ? "；已自动重算 " + quietReplans + " 次仍没有更好的线" : "")
+                        + "。已停下：先出牌，或点「计算」换一条线；要按这条线走完，再点一次「自动」");
                 return false;
             }
             if (endTurnDecision == EndTurnDecision.STOP) {
@@ -5175,6 +5224,36 @@ public final class Gameplay {
             // pending action is dropped, so 「自动」 picks the plan up again once the screen is gone.
             pending = null;
             if (!Driver.lastSelectionConsumed()) {
+                if (!Driver.selectionFilled()) {
+                    // 1.8.3: NOTHING was filled. This is the "the plan's answer does not fit this
+                    // screen" shape (id/upgrade/print mismatch, or the screen refused it), not the
+                    // B49 "the action did not take our pick" shape. The old branch printed the B49
+                    // sentence for both, which read as a consume race and sent the diagnosis the
+                    // wrong way. Re-planning from the OPEN screen is the safe recovery: that search
+                    // sees the candidates the live game actually offers, so its answer fits.
+                    String whyMismatch = "计划的选牌答案和当前界面不一致（" + Driver.lastSelectionFailure() + "）";
+                    Log.warn("execute: " + whyMismatch + " at step " + (Gameplay.step + 1) + "/"
+                            + (plan == null || plan.plan == null ? 0 : plan.plan.size())
+                            + ": kind=" + Driver.selectionKind() + " candidates="
+                            + Driver.namesOf(Driver.selectionCandidates()));
+                    if (autopilot
+                            && Gameplay.tryScreenReplanForAutopilot("selection-mismatch "
+                                    + Driver.selectionKind())) {
+                        Log.info("screen replan: the plan's selection answer does not fit this screen");
+                        return;
+                    }
+                    String why = whyMismatch
+                            + (autopilot
+                            ? "；自动出牌已停下，请你选，选完点「自动」继续（或点「计算」按当前界面重算）"
+                            : "；请先在界面上处理，再点「自动」继续（或点「计算」按当前界面重算）");
+                    if (autopilot) {
+                        Gameplay.stopAutopilot(why);
+                    } else {
+                        status = why;
+                        Hud.markStep(-1, -1, false);
+                    }
+                    return;
+                }
                 // B49: the screen took the choice but the action waiting on it never consumed it, so
                 // the card effect (headbutt+ moves the pick to the top of the draw pile) would be
                 // silently lost. Pause instead of replaying a plan built on a wrong state.
@@ -5710,6 +5789,11 @@ public final class Gameplay {
     /** Probe hook (S335/S336): set the quiet-line re-solve allowance (0 fresh, 3 exhausted). */
     public static void setQuietReplansForTest(int n) {
         quietReplans = Math.max(0, n);
+    }
+
+    /** Probe hook (S336): the allowance that survives an automatic re-solve (the bound must hold). */
+    public static int quietReplansForTest() {
+        return quietReplans;
     }
 
     /** Probe hook (S127): feed the drift path one step, to prove it no longer drops the plan. */

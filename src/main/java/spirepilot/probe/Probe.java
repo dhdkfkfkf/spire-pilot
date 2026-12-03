@@ -3534,13 +3534,129 @@ public final class Probe {
                 boolean stayed = Gameplay.currentStep() == 0 && !Gameplay.pendingForTest();
                 // 1.8.2: the recovery is a fresh search on the live board, not a dead stop.
                 boolean replanned = Gameplay.quickSearching() || Gameplay.solveQueuedForTest();
+                // 1.8.3 (audit): the allowance must SURVIVE startQuickSolve. Resetting it there made
+                // the documented 3-attempt bound unreachable (every re-solve cleared it).
+                int allowance = Gameplay.quietReplansForTest();
                 Log.info("  S336: ran=" + ran + " stopped=" + stopped + " stayed=" + stayed
-                        + " replanned=" + replanned);
+                        + " replanned=" + replanned + " allowance=" + allowance);
                 Probe.check(!ran && stopped && stayed,
                         "a safe-looking end turn is still refused while the live intent would hit", "");
                 Probe.check(replanned,
                         "the quiet turn starts a re-solve of the live board instead of dead-stopping", "");
+                Probe.check(allowance == 1,
+                        "the re-solve allowance survives startQuickSolve (the 3-attempt bound holds)",
+                        "allowance=" + allowance);
                 Gameplay.reset();
+            }
+        });
+
+        Probe.core("S337 1.8.3: a pick that does not fit the screen is not 'already answered'",
+                new Runnable(){
+            @Override
+            public void run() {
+                // User (2026-12-04): after 1.8.1/1.8.2 the autopilot often stops with
+                // "选牌已应答，但等待中的动作没有取走这张牌" (B49). That sentence describes a FILLED
+                // pick the waiting action did not take; but B203's strict state/print matching
+                // refuses before filling anything, and the executor printed the same sentence. The
+                // two states must be distinguishable, or the diagnosis points at the wrong layer.
+                boolean openedScreen = false;
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9337L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Defend_R", "Bash", "Defend_R", "Strike_R"};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+                    com.megacrit.cardcrawl.characters.AbstractPlayer p = AbstractDungeon.player;
+                    AbstractCard card = p == null || p.hand == null || p.hand.group.isEmpty()
+                            ? null : p.hand.group.get(0);
+                    String id = card == null ? "" : card.cardID;
+                    String name = card == null ? "" : card.name;
+                    String print = card == null ? "" : spirepilot.mirror.CardPrint.of(card);
+
+                    // 1) A print the screen does not offer: refuse BEFORE filling.
+                    AbstractDungeon.handCardSelectScreen.open("S337", 1, false, false);
+                    openedScreen = Driver.selectionKind() == Driver.SelectionKind.HAND;
+                    boolean wrong = Driver.resolveSelectionLive(id, name, "", "not|this|print");
+                    boolean wrongFilled = Driver.selectionFilled();
+                    boolean wrongConsumed = Driver.lastSelectionConsumed();
+                    String failure = Driver.lastSelectionFailure();
+
+                    // 2) The same id with its real print: the screen now holds our pick.
+                    AbstractDungeon.closeCurrentScreen();
+                    Driver.clearSelectionRetry();
+                    AbstractDungeon.handCardSelectScreen.open("S337", 1, false, false);
+                    boolean right = Driver.resolveSelectionLive(id, name, "", print);
+                    boolean rightFilled = Driver.selectionFilled();
+                    Log.info("  S337: card=" + id + " opened=" + openedScreen
+                            + " wrong=" + wrong + " wrongFilled=" + wrongFilled
+                            + " wrongConsumed=" + wrongConsumed + " failure='" + failure + "'"
+                            + " right=" + right + " rightFilled=" + rightFilled);
+                    Probe.check(openedScreen, "the hand picker opened", Driver.selectionState());
+                    Probe.check(!wrong && !wrongFilled && !wrongConsumed,
+                            "a pick that does not match the screen is refused and never marked as filled", "");
+                    Probe.check(failure != null && failure.indexOf("not-offered") >= 0,
+                            "the refusal names the state mismatch, not the consume path", failure);
+                    Probe.check(rightFilled,
+                            "the matching pick really fills the screen (the B49 state)", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "the selection-fit gate ran", String.valueOf(t));
+                } finally {
+                    try {
+                        AbstractDungeon.closeCurrentScreen();
+                    } catch (Throwable ignored) {
+                    }
+                    Driver.clearSelectionRetry();
+                    Gameplay.reset();
+                }
+            }
+        });
+
+        Probe.core("S338 1.8.3: a planned lethal end turn re-solves instead of killing the run",
+                new Runnable(){
+            @Override
+            public void run() {
+                // B220-3 removed the autoplay STOP on a lethal end turn because it froze long
+                // fights. 1.8.3 restores the brake as a RECOVERY: re-solve the live turn (bounded)
+                // instead of silently ending the turn into death. No playable-card condition here --
+                // the plan itself chose this end turn after its card steps.
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9338L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Defend_R", "Bash", "Defend_R", "Strike_R"};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+                    PlanCache.clear();
+                    Gameplay.reset();
+                    int turn = GameActionManager.turn;
+                    Action card = Action.card(0, -1, 0, "Strike_R");
+                    Action end = Action.endTurn();
+                    Solver.Result r = Solver.resultForTest(Arrays.asList(card, end),
+                            new int[]{turn, turn}, new int[]{80, 80});
+                    // Start ON the end turn, with the card step before it in the same turn, so the
+                    // "played nothing" guard cannot be the one that fires.
+                    Gameplay.installPlanForTest(r, 1);
+                    int hp = com.megacrit.cardcrawl.dungeons.AbstractDungeon.player.currentHealth;
+                    Gameplay.riskAtCursorForTest(new Gameplay.EndTurnRisk(hp, 0, 30, true, null));
+                    boolean ran = Gameplay.executeStep();
+                    boolean stopped = !Gameplay.autopilot();
+                    boolean replanned = Gameplay.quickSearching() || Gameplay.solveQueuedForTest();
+                    boolean stayed = Gameplay.currentStep() == 1 && !Gameplay.pendingForTest();
+                    boolean planKept = Gameplay.currentPlan() != null;
+                    Log.info("  S338: ran=" + ran + " stopped=" + stopped + " replanned=" + replanned
+                            + " stayed=" + stayed + " kept=" + planKept);
+                    Probe.check(!ran && stopped && stayed && planKept,
+                            "a lethal planned end turn is not submitted, the plan stays", "");
+                    Probe.check(replanned,
+                            "the lethal end turn starts a bounded re-solve instead of freezing", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "the lethal end-turn gate ran", String.valueOf(t));
+                } finally {
+                    Gameplay.reset();
+                }
             }
         });
 

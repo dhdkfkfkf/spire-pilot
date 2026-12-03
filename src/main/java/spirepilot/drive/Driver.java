@@ -61,6 +61,18 @@ public final class Driver {
     /** B49: did the waiting action actually take the choice we filled into the live screen? */
     private static boolean lastSelectionConsumed = true;
 
+    /**
+     * 1.8.3: did the LAST live selection attempt actually fill the screen?
+     *
+     * <p>B203 refuses the whole answer when the plan's card does not match what the screen offers
+     * (id/upgrade/print), and a fill can also be refused by the screen itself. Neither case ever
+     * filled anything, so {@code lastSelectionConsumed == false} alone cannot tell "the action did
+     * not take our pick" apart from "we never picked". The executor used to print the B49 sentence
+     * ("选牌已应答，但等待中的动作没有取走这张牌") for both, which sent the diagnosis in the wrong
+     * direction. This flag makes the two states distinguishable.
+     */
+    private static boolean selectionFilled;
+
     private Driver() {
     }
 
@@ -2282,6 +2294,12 @@ public final class Driver {
     public static boolean resolveSelectionLive(String cardIds, String displayNames, String choiceUuids,
                                                String choicePrints) {
         selectionFailure = "";
+        // 1.8.3: every refusal below happens BEFORE a fill; only answerLiveSelection flips this.
+        selectionFilled = false;
+        // Same for the consume flag: this attempt has not been answered yet. Every success path
+        // (answerLiveSelection / answerCardReward) sets it true, so a refusal with a stale "true"
+        // from the previous screen can no longer fall through to the generic message.
+        lastSelectionConsumed = false;
         if (selectionKind() == SelectionKind.NONE) {
             refused("not-settled", "no select screen is open");
             return false;
@@ -2311,6 +2329,9 @@ public final class Driver {
                     // how a plan silently plays a different card than it printed.
                     refused("not-offered", "the reward screen offers [" + namesOf(offers)
                             + "], the plan chose [" + cardIds + "]");
+                    // 1.8.3 (audit): a REWARD mismatch must reach the executor's mismatch branch
+                    // (honest message + screen replan), not the generic "could not answer" one.
+                    lastSelectionConsumed = false;
                     Log.warn("live reward pick: planned " + cardIds + " not offered; refusing to guess");
                     return false;
                 }
@@ -2320,7 +2341,9 @@ public final class Driver {
                 Log.warn("live reward pick: the plan named no card; taking "
                         + (pick == null ? "none" : pick.cardID));
             }
-            return answerCardReward(pick);
+            boolean answered = answerCardReward(pick);
+            lastSelectionConsumed = answered;
+            return answered;
         }
         if (cardIds == null || cardIds.isEmpty()) {
             return resolveSelectionLiveHeuristically();
@@ -2333,8 +2356,9 @@ public final class Driver {
             refused("not-offered", "the screen offers [" + namesOf(candidates)
                     + "], the plan chose [" + cardIds + "] with state it does not offer");
             lastSelectionConsumed = false;
-            Log.warn("live selection: the plan asks for " + cardIds + " (state mismatch) but the"
-                    + " screen offers " + namesOf(candidates) + "; refusing to guess");
+            Log.warn("live selection: the plan asks for " + cardIds + " (state mismatch)"
+                    + " prints=[" + choicePrints + "] but the screen offers " + namesOf(candidates)
+                    + " prints=[" + printsOf(candidates) + "]; refusing to guess");
             return false;
         }
         if (chosen.isEmpty()) {
@@ -2346,7 +2370,8 @@ public final class Driver {
                     + "], the plan chose [" + cardIds + "]");
             lastSelectionConsumed = false;
             Log.warn("live selection: the plan asks for " + cardIds
-                    + " but the screen offers " + namesOf(candidates) + "; refusing to guess");
+                    + " prints=[" + choicePrints + "] but the screen offers " + namesOf(candidates)
+                    + " prints=[" + printsOf(candidates) + "]; refusing to guess");
             return false;
         }
         // B139 (user m08865/m08974): say what the screen actually offered and which copies were
@@ -2368,6 +2393,11 @@ public final class Driver {
     public static boolean resolveSelectionLive(String cardIds, String displayNames, String choiceUuids,
                                                String choicePrints, String movedIds,
                                                String movedUuids) {
+        // 1.8.3 (audit): this overload can refuse BEFORE delegating to the 4-arg one (moved/empty),
+        // so it owns the attempt's initial state. Without this a stale "filled" from the previous
+        // screen could make a refusal look like the B49 consume race.
+        lastSelectionConsumed = false;
+        selectionFilled = false;
         if (movedIds != null && !movedIds.trim().isEmpty()) {
             if (selectionKind() != SelectionKind.HAND) {
                 refused("not-offered", "only a hand picker can be reordered (" + selectionState() + ")");
@@ -2591,10 +2621,14 @@ public final class Driver {
             boolean filled = kind == SelectionKind.HAND ? fillHandSelection(chosen) : fillGridSelection(chosen);
             if (!filled) {
                 refused("not-offered", "the screen would not take the choice (" + label + ")");
+                selectionFilled = false;
                 lastSelectionConsumed = false;
                 Log.warn("live selection: the screen would not take the choice (" + label + ")");
                 return false;
             }
+            // 1.8.3: from here on the screen really holds our pick. If the waiting action still does
+            // not take it, the B49 sentence is the honest one.
+            selectionFilled = true;
             boolean consumed = pumpLiveUntilConsumed();
             if (!consumed && kind == SelectionKind.GRID) {
                 // 1.7.10 (字修 未): a mod action may refuse to read the selection while the screen is
@@ -2763,10 +2797,20 @@ public final class Driver {
         return lastSelectionAttempts;
     }
 
+    /**
+     * 1.8.3: did the last live selection attempt actually fill the screen? False means the plan's
+     * answer did not fit (or the screen refused it), so "the action did not take our pick" would be
+     * the wrong explanation.
+     */
+    public static boolean selectionFilled() {
+        return selectionFilled;
+    }
+
     /** Drops the pending-selection bookkeeping (a new fight, or the player took over). */
     public static void clearSelectionRetry() {
         selectionSinceMs = 0L;
         lastSelectionAttempts = 0L;
+        selectionFilled = false;
     }
 
     /**
