@@ -58,7 +58,7 @@ Spire Pilot 的设计目标是尽量兼容内容型 Mod：新卡、新遗物、�
 
 ## 关于这个项目
 
-Spire Pilot 是在 STS1 Engine Solver（作者 闪珖灵感菇，MIT）的基础上继续开发的独立项目，架构也参考了 CombatSolver（作者 Torch，MIT）。它和上游项目使用不同的 Mod ID 和创意工坊条目，可以同时安装，不会覆盖彼此。
+Spire Pilot 是在 STS1 Engine Solver（作者 闪珖灵感菇，MIT）的基础上继续开发的独立项目，架构也参考了 CombatSolver（作者 Torch，MIT）。
 
 源码、问题反馈与更新记录：https://github.com/dhdkfkfkf/spire-pilot
 
