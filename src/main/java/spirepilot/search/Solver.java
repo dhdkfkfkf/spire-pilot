@@ -5299,6 +5299,15 @@ public final class Solver {
          */
         public Session(World world, int n, int n2, long l, int n3, int n4) {
             Node node;
+            // 1.9 determinism: a probe Session is a whole search, exactly like Gameplay's
+            // beginSearchAudit(). Every per-search decision cache (turn plan, target focus, the
+            // rebuild poison, the heap latch) starts clean. Without this, a gate's answer depended
+            // on which gates ran before it: S285's 9301 control was 9999951@13885 when run first
+            // and 9989956@12731 after the S283 matrix. The panel path already resets; this makes
+            // the probe path match it instead of inheriting whatever the previous search left.
+            if (spirepilot.util.SilentInstance.isArmed()) {
+                Solver.resetGuards();
+            }
             // G2: set the digest extras switch once at search entry, not per node.
             Digest.setKeyExtras(Limits.keyExtras());
             this.root = world;

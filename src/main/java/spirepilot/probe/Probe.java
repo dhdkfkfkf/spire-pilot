@@ -8785,6 +8785,7 @@ public final class Probe {
                 new Runnable(){
             @Override
             public void run() {
+                long savedPhase = spirepilot.search.Solver.deferredPhaseMs;
                 try {
                     // (a) the global libGDX RNG is part of the fixture. Before 1.9 it was not
                     // seeded, so a card/effect that calls MathUtils.random started wherever the
@@ -8804,8 +8805,31 @@ public final class Probe {
                             "S340 MathUtils.random starts from the fixture seed, not the live menu",
                             draws[0] + "/" + draws[1]);
 
-                    // (b) the search itself: same build + same cap twice.
+                    // (b) a search starts from the same slate as Gameplay's quick solve, not from
+                    // whatever the previous search left. The parked clock is the visible latch; the
+                    // same reset also clears the turn-plan/target-focus caches and the rebuild
+                    // poison, which is what made S285's control depend on gate order.
+                    spirepilot.search.Solver.deferredPhaseMs = 1L;
+                    spirepilot.search.Solver.deferredPhaseBegin();
+                    Thread.sleep(5L);
+                    boolean dirty = spirepilot.search.Solver.deferredPhaseExpired();
+                    // Keep the 1ms clock in force while the Session is built: a session that does
+                    // NOT reset it still reads "expired"; restoring first would hide the leak.
+                    World probeRoot = World.captureLive();
+                    Solver.Session probe = new Solver.Session(probeRoot, 24, 6, 1000L, 1, 0);
+                    probe.requestStop();
+                    boolean clean = !spirepilot.search.Solver.deferredPhaseExpired()
+                            && !spirepilot.search.Solver.deferredPhaseCapped();
+                    spirepilot.search.Solver.deferredPhaseMs = savedPhase;
+                    Log.info("  S340 parked clock: dirty=" + dirty + " clean=" + clean);
+                    Probe.check(dirty && clean,
+                            "S340 a new search starts with a clean parked clock",
+                            "dirty=" + dirty + " clean=" + clean);
+
+                    // (c) the search itself: same build + same cap, with a different board in
+                    // between so any surviving cache is exercised, not just reset by repetition.
                     Object[] first = deterministicSearch(9401L, 8000);
+                    deterministicSearch(9402L, 2000);
                     Object[] second = deterministicSearch(9401L, 8000);
                     Solver.Result ra = (Solver.Result) first[0];
                     Solver.Result rb = (Solver.Result) second[0];
@@ -8828,6 +8852,7 @@ public final class Probe {
                 } catch (Throwable t) {
                     Probe.check(false, "S340 ran without throwing", String.valueOf(t));
                 } finally {
+                    spirepilot.search.Solver.deferredPhaseMs = savedPhase;
                     Limits.clearOverridesForTest();
                     try { World.forceRestore(); } catch (Throwable ignored) { }
                 }
