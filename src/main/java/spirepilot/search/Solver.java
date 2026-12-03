@@ -1054,8 +1054,9 @@ public final class Solver {
      */
     private static void recordAutoPlays(Action action, java.util.List<String> before,
                                         java.util.List<String> after) {
-        action.autoPlays.clear();
-        Solver.recordAutoPlaysInto(action.autoPlays, action.isCard(), action.cardName, before, after);
+        java.util.List<String> plays = new java.util.ArrayList<String>();
+        Solver.recordAutoPlaysInto(plays, action.isCard(), action.cardName, before, after);
+        action.autoPlays = plays.isEmpty() ? java.util.Collections.<String>emptyList() : plays;
     }
 
     /**
@@ -1104,7 +1105,7 @@ public final class Solver {
         Action a = (choice.choice.isEmpty() && choice.screenKinds.isEmpty()) ? action
                 : action.withChoice(choice.choice, choice.choiceDisplay, choice.choiceUuids,
                         choice.choicePrints, choice.screenKinds);
-        a.autoPlays = new ArrayList<String>(choice.autoPlays);
+        a.autoPlays = Action.copyPlays(choice.autoPlays);
         // B140 (user m09491): the answer travels with the KIND of screen it was written on.
         a.screenKinds = choice.screenKinds;
         return a;

@@ -14040,6 +14040,7 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                     // has, so this half depends on nothing about the fight above.
                     Gameplay.reset();
                     Action fake = Action.card(0, 0, 0, "", "不存在的牌", "");
+                    fake.autoPlays = new ArrayList<String>();
                     fake.autoPlays.add("不存在的牌");
                     // An empty hand is the state the plan breaks in: the named card cannot be found.
                     AbstractDungeon.player.hand.group.clear();

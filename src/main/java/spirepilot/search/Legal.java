@@ -80,7 +80,7 @@ public final class Legal {
                             if (seen.add(key)) {
                                 String targetName = MonsterLabels.of(alive.get(k), whole);
                                 out.add(Action.card(i, ti, Driver.energyFor(c, AbstractDungeon.player),
-                                        c.name + " -> " + targetName, c.name,
+                                        Action.label(c.name, targetName), c.name,
                                         targetName, c.cardID, uuidOf(c))
                                         .withCardPrint(spirepilot.mirror.CardPrint.of(c)));
                             }

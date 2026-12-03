@@ -252,3 +252,14 @@ mod 卡片字段（`baseValueModifiers`/`cardModifiers`/`multiCardPreview`）。
 
 下一个量级：GC/分配（单次搜索仍 20–25%），池化 `Choice`/`Node`/`Drain` 与每叉小数组；以及
 `room` 里剩下的 243 对象/叉（MonsterGroup 本身，需另想）。
+
+## 1.9 第四刀（2026-12-04，微）：候选的小分配
+
+- 每个 Action 默认的 `autoPlays` 从「一个新的空 ArrayList」改为共享的不可变空表；`withChoice`/
+  `withCardPrint`/`actionFor` 只在非空时复制；`recordAutoPlays` 改成替换而不是 clear+add。
+  一次 20k 搜索少约 20 万个空 ArrayList。
+- `Action.label(card, target)` 按 (卡名, 目标名) 缓存 "A -> B" 字符串；同一个组合在每个节点都会
+  重新拼一次，组合数只有卡×怪。
+- 结果：S334 三 seed × 三臂 + S339/S338/S335/S336/S337/S180/S127/S210 → **44/0**；但 20k 墙钟
+  没有可测变化（在 ±10% 机器噪声内）。结论：剩下的 GC 主要来自 fork 的**战斗对象**（drawPile 的
+  卡、room 的 MonsterGroup），不是搜索簿记。再往下需要写时复制/持久化牌堆，属于设计级改动。

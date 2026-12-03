@@ -171,8 +171,13 @@ public final class Action {
      * panel show them where they happen and lets the executor step over a plan step the fight has
      * already carried out. This is read from the sandbox (the delta of cardsPlayedThisTurn while
      * the action ran), never from the live fight, so it is part of the simulation itself.
+     *
+     * <p>1.9c: empty for almost every action, so the default is the SHARED immutable empty list.
+     * Every candidate used to allocate its own {@code ArrayList} (20k nodes x ~10 candidates per
+     * search); the search only replaces this list when it has something to record, and the copy
+     * helpers below keep the shared empty instead of duplicating it.
      */
-    public java.util.List<String> autoPlays = new java.util.ArrayList<String>();
+    public java.util.List<String> autoPlays = java.util.Collections.emptyList();
 
     /**
      * B140 (user m09491): the KIND of screen each answer in {@link #choice} was given on, joined with
@@ -337,7 +342,7 @@ public final class Action {
                 uuids == null ? "" : uuids, cardPrint, prints == null ? "" : prints);
         a.turnBefore = turnBefore;
         a.turnAfter = turnAfter;
-        a.autoPlays = new java.util.ArrayList<String>(autoPlays);
+        a.autoPlays = Action.copyPlays(autoPlays);
         a.screenKinds = kindsNow;
         a.screenKind = screenKind;
         // B163: the click script travels with the answer through every copy of the decision.
@@ -354,6 +359,44 @@ public final class Action {
         a.glyph = glyph;
         a.padding = padding;
         return a;
+    }
+
+    /** 1.9c: copy an auto-play list, keeping the shared immutable empty when there is nothing. */
+    static java.util.List<String> copyPlays(java.util.List<String> src) {
+        return src == null || src.isEmpty()
+                ? java.util.Collections.<String>emptyList()
+                : new java.util.ArrayList<String>(src);
+    }
+
+    /**
+     * 1.9c: the "card -> target" label, cached per (card, target) pair.
+     *
+     * <p>The search builds one candidate per hand card per target at EVERY node, so the same
+     * concatenation ran tens of thousands of times and allocated a fresh String each time. The
+     * pairs are bounded (deck x living monsters), and the result is immutable, so one map removes
+     * both the string allocation and the StringBuilder behind it.
+     */
+    private static final java.util.Map<String, java.util.Map<String, String>> LABELS =
+            new java.util.HashMap<String, java.util.Map<String, String>>();
+
+    static String label(String card, String target) {
+        if (card == null) {
+            return target == null ? "" : target;
+        }
+        if (target == null || target.isEmpty()) {
+            return card;
+        }
+        java.util.Map<String, String> byTarget = LABELS.get(card);
+        if (byTarget == null) {
+            byTarget = new java.util.HashMap<String, String>();
+            LABELS.put(card, byTarget);
+        }
+        String label = byTarget.get(target);
+        if (label == null) {
+            label = card + " -> " + target;
+            byTarget.put(target, label);
+        }
+        return label;
     }
 
     /** B190: how many '|' separated entries a chain has (an empty chain has none). */
@@ -426,7 +469,7 @@ public final class Action {
                 choicePrints);
         a.turnBefore = turnBefore;
         a.turnAfter = turnAfter;
-        a.autoPlays = new java.util.ArrayList<String>(autoPlays);
+        a.autoPlays = Action.copyPlays(autoPlays);
         a.screenKinds = screenKinds;
         a.screenKind = screenKind;
         // B163: the click script travels with the answer through every copy of the decision.
@@ -451,7 +494,7 @@ public final class Action {
                 choicePrints);
         a.turnBefore = turnBefore;
         a.turnAfter = turnAfter;
-        a.autoPlays = new java.util.ArrayList<String>(autoPlays);
+        a.autoPlays = Action.copyPlays(autoPlays);
         a.screenKinds = screenKinds;
         a.screenKind = screenKind;
         // B163: the click script travels with the answer through every copy of the decision.
