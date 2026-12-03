@@ -4735,6 +4735,10 @@ public final class Solver {
                     LINE_FINISHED.set(false);
                     break;
                 }
+                // This end turn was never a search decision -- it is the display continuation that
+                // lets the panel say "the whole fight, and you lose here". Mark it so autopilot
+                // stops here instead of walking one appended end turn after another into the hit.
+                answered.padding = true;
                 out.add(answered);
                 if (!settled.settled && !settled.awaitingSelection && !settled.refused) {
                     LINE_FINISHED.set(false);

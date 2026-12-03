@@ -3450,6 +3450,100 @@ public final class Probe {
             }
         });
 
+        Probe.core("S335 1.8.2: a losing line's padded end turns are never auto-played", new Runnable(){
+            @Override
+            public void run() {
+                // 1.8.2 (user): the solver can find no win and still hand back a line whose tail is
+                // "结束回合 | 结束回合 | ..." -- Solver.finishLine APPENDS those so the panel can say
+                // "this is the whole fight, and you die here". They are not search decisions, but
+                // autopilot walked them one after another: the 1.7.4 hand guard only fires while the
+                // live hand can play AND the hit is predicted, so a tail turn that drew unplayable
+                // cards bled the player out. The tail must stop the autopilot at its first step, and
+                // a second 自动 press is the explicit "walk this line anyway".
+                Synthetic.Spec spec = new Synthetic.Spec();
+                spec.seed = 9331L;
+                spec.maxHealth = 80;
+                spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Defend_R", "Bash"};
+                spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                Synthetic.build(spec, new Synthetic.SyntheticStep());
+                PlanCache.clear();
+                Gameplay.reset();
+                Action pad = Action.endTurn();
+                pad.padding = true;
+                Solver.Result r = Solver.resultForTest(Arrays.asList(pad),
+                        new int[]{GameActionManager.turn}, new int[]{80});
+                // Exhaust the auto re-solve allowance so this gate checks the plain stop (the
+                // re-solve path is S336's job).
+                Gameplay.setQuietReplansForTest(3);
+                Gameplay.installPlanForTest(r, 0);
+                int turnBefore = GameActionManager.turn;
+                boolean ran = Gameplay.executeStep();
+                String stop = Gameplay.stopNoteForTest();
+                boolean stopped = !Gameplay.autopilot();
+                boolean noResolve = !Gameplay.quickSearching() && !Gameplay.solveQueuedForTest();
+                boolean stayed = Gameplay.currentStep() == 0 && !Gameplay.pendingForTest();
+                boolean planKept = Gameplay.currentPlan() != null;
+                boolean turnHeld = GameActionManager.turn == turnBefore;
+                // The second 自动 press is the player accepting this exact line; the same step runs.
+                Gameplay.toggleAutopilot();
+                boolean ranAfterAck = Gameplay.executeStep();
+                Log.info("  S335: ran=" + ran + " stopped=" + stopped + " stayed=" + stayed
+                        + " kept=" + planKept + " turnHeld=" + turnHeld + " noResolve=" + noResolve
+                        + " ackRan=" + ranAfterAck + " stop='" + stop + "'");
+                Probe.check(!ran, "the padded end turn is not submitted on the first pass", "");
+                Probe.check(stopped && stayed && turnHeld,
+                        "the autopilot stops at the padded step with the cursor and turn untouched", "");
+                Probe.check(planKept, "the plan stays on screen with its stop reason", "");
+                Probe.check(stop.contains("推演到结束"),
+                        "the stop says the tail is the display continuation, not a winning line", stop);
+                Probe.check(noResolve, "an exhausted allowance stops plainly instead of searching", "");
+                Probe.check(ranAfterAck, "pressing 自动 again walks the line the player accepted", "");
+                Gameplay.reset();
+            }
+        });
+
+        Probe.core("S336 1.8.2: the quiet-turn guard trusts live intent, not a 0-damage prediction",
+                new Runnable(){
+            @Override
+            public void run() {
+                // The 1.7.4 guard required the SANDBOX prediction to say damage > 0. The prediction
+                // shares the sandbox with the search, so exactly when it under-counted the hit the
+                // guard went quiet -- and the line ended turn after turn. Intent damage and block
+                // are live facts; they must be enough on their own.
+                //
+                // Fixture: a plan whose single step is 结束回合, a hand the live game can play
+                // (Strike at 3 energy) and a cached prediction of "safe, 0 damage". Only the live
+                // intent can make this turn hurt, so a pass proves the live vote works alone.
+                Synthetic.Spec spec = new Synthetic.Spec();
+                spec.seed = 9336L;
+                spec.maxHealth = 80;
+                spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Defend_R", "Bash"};
+                // A Louse's opening move is always Bite, so the live intent has damage.
+                spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.LouseNormal"};
+                Synthetic.build(spec, new Synthetic.SyntheticStep());
+                PlanCache.clear();
+                Gameplay.reset();
+                Action end = Action.endTurn();
+                Solver.Result r = Solver.resultForTest(Arrays.asList(end),
+                        new int[]{GameActionManager.turn}, new int[]{80});
+                Gameplay.installPlanForTest(r, 0);
+                int hp = com.megacrit.cardcrawl.dungeons.AbstractDungeon.player.currentHealth;
+                Gameplay.riskAtCursorForTest(new Gameplay.EndTurnRisk(hp, hp, 0, true, null));
+                boolean ran = Gameplay.executeStep();
+                boolean stopped = !Gameplay.autopilot();
+                boolean stayed = Gameplay.currentStep() == 0 && !Gameplay.pendingForTest();
+                // 1.8.2: the recovery is a fresh search on the live board, not a dead stop.
+                boolean replanned = Gameplay.quickSearching() || Gameplay.solveQueuedForTest();
+                Log.info("  S336: ran=" + ran + " stopped=" + stopped + " stayed=" + stayed
+                        + " replanned=" + replanned);
+                Probe.check(!ran && stopped && stayed,
+                        "a safe-looking end turn is still refused while the live intent would hit", "");
+                Probe.check(replanned,
+                        "the quiet turn starts a re-solve of the live board instead of dead-stopping", "");
+                Gameplay.reset();
+            }
+        });
+
         Probe.core("S273 B198: the two switch groups mute only their own events", new Runnable(){
             @Override
             public void run() {

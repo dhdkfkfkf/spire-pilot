@@ -194,6 +194,27 @@ public final class Gameplay {
     private static EndTurnRisk lastRisk;
     private static boolean lethalConfirmed;
     /**
+     * 1.8.2: the plan whose "quiet" turns made the autopilot stop -- either a step marked
+     * {@link spirepilot.search.Action#padding} (the display tail {@code Solver.finishLine} appends
+     * to a losing line) or a whole turn of end turns while the live hand can still play.
+     *
+     * <p>These stops must not become a loop: pressing 自动 again is the player saying "yes, walk
+     * this line as it is". {@link #losingAckPlan} remembers that press for exactly this plan, so the
+     * same stop is not raised a second time. A new plan is a different Result object, so both flags
+     * reset by identity without bookkeeping at every adoption site.
+     */
+    private static Solver.Result quietStopPlan;
+    private static Solver.Result losingAckPlan;
+
+    /**
+     * 1.8.2: how many consecutive times a "this line only ends turns" stop has re-solved the board
+     * instead of walking the line. Reset the moment a real (non-end-turn) step lands, so a line that
+     * plays cards gets a fresh allowance each turn. Bounded so a board that keeps producing the same
+     * unusable line cannot spin searches forever.
+     */
+    private static final int QUIET_REPLAN_MAX = 3;
+    private static int quietReplans;
+    /**
      * The board {@link #lastRisk} was measured on. The prediction is taken when the cursor reaches an
      * end-turn step, BEFORE the press, so the warning is on screen while the player still has cards
      * to play. It is only valid for that plan, that step, that turn and that HP; anything else means
@@ -580,6 +601,12 @@ public final class Gameplay {
         // B195: a new search is the player's answer to "why did it stop"; the note has served its
         // purpose and must not sit under the new line as if it were about this one.
         stopNote = "";
+        // 1.8.2: a fresh 计算 is also a fresh judgement -- an earlier "walk this line anyway" press
+        // must not carry over, even when the cache returns the very same Result instance.
+        quietStopPlan = null;
+        losingAckPlan = null;
+        // 1.8.2: a manual press also grants a fresh quiet-line re-solve allowance.
+        quietReplans = 0;
         if (deep != null) {
             autoplayArmed = false;
             status = "深度搜索进行中：点「计算」停止";
@@ -2406,6 +2433,9 @@ public final class Gameplay {
         planBuiltAt = -1L;
         step = 0;
         stopNote = "";
+        quietStopPlan = null;
+        losingAckPlan = null;
+        quietReplans = 0;
         // P3-A: reset is "forget everything about this fight", and a prediction is part of it.
         Prefetch.drop();
         // B119: a new fight starts with a clean clock (the menu state itself is the game's).
@@ -3589,10 +3619,19 @@ public final class Gameplay {
             // where the plan's step finishes. A screen the plan has no answer for is not guessed:
             // the risk comes back as unknown and the gate stops the autopilot.
             Action answers = Gameplay.endTurnStepAnswers();
-            Driver.endTurn();
+            Driver.Drain drained = Driver.endTurn();
             Gameplay.EndTurnRisk unfinished = Gameplay.answerEndTurnScreens(answers, hpBefore, incoming);
             if (unfinished != null) {
                 return unfinished;
+            }
+            // 1.8.2: an end turn the sandbox never finished is not a measurement. The old code read
+            // HP after it and called an unchanged HP "0 damage" -- so a refused or timed-out
+            // simulation turned into "safe" exactly when the guard needed a real number. A waiting
+            // screen is already handled by answerEndTurnScreens above.
+            if (drained != null && (drained.refused || (drained.timedOut && !drained.awaitingSelection))) {
+                return new EndTurnRisk(hpBefore, hpBefore, incoming, false,
+                        drained.refused ? "the end turn was refused in the sandbox"
+                                : "the end turn ran out of time in the sandbox");
             }
             int hpAfter = Gameplay.currentHp();
             return new EndTurnRisk(hpBefore, hpAfter, incoming, true, null);
@@ -3782,6 +3821,40 @@ public final class Gameplay {
     }
 
     /**
+     * 1.8.2 (user): a line that only ends turns is not an answer -- re-solve instead of stopping.
+     *
+     * <p>The 1.8.2 stop is correct but leaves the player pressing 计算. In auto mode the better
+     * recovery is the one the autopilot already uses when a route runs out: solve the board that is
+     * live NOW. That board is the start of the quiet turn, so the new search is a different
+     * question from the losing whole-fight line -- it gets a real turn to play instead of a padded
+     * tail of end turns.
+     *
+     * <p>Bounded by {@link #QUIET_REPLAN_MAX}; the counter resets whenever a non-end-turn step
+     * lands, so a line that does play cards never exhausts it. The cache is bypassed on purpose: a
+     * cache hit would hand back the very line that just failed.
+     *
+     * @return true when a search was started (or queued); false when the caller must stop plainly
+     */
+    private static boolean tryQuietReplan(String why) {
+        if (!autopilot || quietReplans >= QUIET_REPLAN_MAX || !Gameplay.inFight()) {
+            return false;
+        }
+        ++quietReplans;
+        Gameplay.stopAutopilot(why + "；正在自动重算…");
+        // Bypass the digest cache for this one search: the cached answer is the line that failed.
+        Gameplay.ignoreCacheOnce = true;
+        Gameplay.startQuickSolve(true);
+        if (quick == null && !solveQueued) {
+            // The search could not start (a screen, a busy engine, a refusal). Leave the caller to
+            // print the plain stop; it will overwrite the status with the real reason.
+            return false;
+        }
+        Log.info("autopilot: quiet line stopped the walk; re-solving the live board (attempt "
+                + quietReplans + "/" + QUIET_REPLAN_MAX + ")");
+        return true;
+    }
+
+    /**
      * B51: continue 自动出牌 through the 计算 path -- the same sliced, full-budget, cache-aware solve
      * the 计算 button runs. Returns true when the autopilot should keep waiting (a search is in
      * flight, or a cached line was adopted straight away).
@@ -3852,6 +3925,26 @@ public final class Gameplay {
             status = "\u8ba1\u5212\u5df2\u7ecf\u8d70\u5b8c\uff1b\u70b9\u300c\u8ba1\u7b97\u300d\u91cd\u7b97";
             return false;
         }
+        // 1.8.2: the end turns Solver.finishLine appends to a losing line are the DISPLAY tail
+        // ("this is the whole fight, and you die here"), not search decisions. They used to be
+        // executed one after another: the guard below only fires when the LIVE hand can play and
+        // the hit is predicted, so a turn that drew only unplayable cards -- or a sandbox that
+        // under-predicted the damage -- walked the whole tail into the hit. Stop at the first one.
+        if (step.action != null && step.action.padding && losingAckPlan != plan) {
+            quietStopPlan = plan;
+            String why = "这条线只算到能活到的最后一步；后面的「结束回合」只是把战斗推演到结束"
+                    + "（会一直掉血），不是胜线";
+            // 1.8.2: don't stand there ending the padded turns -- solve the live turn again. The
+            // real part of the line has already been played; the board now is the quiet turn.
+            if (Gameplay.tryQuietReplan(why)) {
+                return false;
+            }
+            Gameplay.stopAutopilot(why + (quietReplans >= QUIET_REPLAN_MAX
+                    ? "；已自动重算 " + quietReplans + " 次仍没有算出能出牌的线"
+                    : "")
+                    + "。已停下：点「计算」重算；要按这条线走完，再点一次「自动」");
+            return false;
+        }
         if (step.action.isEndTurn()) {
             int turn = GameActionManager.turn;
             int hp = Gameplay.currentHp();
@@ -3866,11 +3959,32 @@ public final class Gameplay {
             // digestMatch=false on 92 of 93 steps). When the plan's whole turn is "end turn" while
             // the live hand does hold a playable card, following it means standing there taking the
             // hit -- stop and ask for a re-solve instead.
-            if (lastRisk != null && lastRisk.ok && lastRisk.damage > 0
+            //
+            // 1.8.2: the HURT test is read from the LIVE board, not from the sandbox prediction.
+            // The prediction shares the sandbox with the search that produced the line, so when the
+            // sandbox under-counted the hit (or missed a heal) it read damage == 0 and the guard
+            // silently let the line end turn after turn. Intent damage and current block are facts
+            // the live engine already has; the risk number is only a second, optional vote.
+            int incoming = Gameplay.intentDamage();
+            int held = AbstractDungeon.player == null ? 0 : AbstractDungeon.player.currentBlock;
+            boolean liveHurt = incoming > held;
+            boolean riskHurt = lastRisk != null && lastRisk.ok && lastRisk.damage > 0;
+            if ((liveHurt || riskHurt)
                     && Gameplay.turnPlayedNothing(Gameplay.step)
-                    && Gameplay.playableHandCount() > 0) {
-                Gameplay.stopAutopilot("计划这一回合不出牌，但手上有可打出的牌（局面与计划不一致）；"
-                        + "已停下，点「计算」重算");
+                    && Gameplay.playableHandCount() > 0
+                    && losingAckPlan != plan) {
+                quietStopPlan = plan;
+                String why = "计划这一回合不出牌，但手上有可打出的牌、结束回合会掉血"
+                        + "（局面与计划不一致）";
+                // 1.8.2: in auto mode the recovery is a fresh search on the live board, not a stop
+                // that waits for the player. Bounded; falls back to the plain stop when exhausted.
+                if (Gameplay.tryQuietReplan(why)) {
+                    return false;
+                }
+                Gameplay.stopAutopilot(why + (quietReplans >= QUIET_REPLAN_MAX
+                        ? "；已自动重算 " + quietReplans + " 次仍没有算出能出牌的线"
+                        : "")
+                        + "；已停下，点「计算」重算；要按这条线继续，再点一次「自动」");
                 return false;
             }
             if (endTurnDecision == EndTurnDecision.STOP) {
@@ -3899,6 +4013,11 @@ public final class Gameplay {
         pending = step;
         pendingTurnBefore = GameActionManager.turn;
         settleReportAt = 0L;
+        // 1.8.2: a real step landed, so the quiet-line allowance starts over. An end turn is not
+        // progress by itself -- that is exactly what the allowance exists to bound.
+        if (step.action != null && !step.action.isEndTurn()) {
+            quietReplans = 0;
+        }
         status = "\u6267\u884c\u4e2d: " + step.action.label + "\uff08\u7b49\u6e38\u620f\u63a8\u8fdb\uff09";
         return true;
     }
@@ -5322,6 +5441,12 @@ public final class Gameplay {
 
     public static void toggleAutopilot() {
         Hud.demoOff();
+        // 1.8.2: pressing 自动 after a "this line only ends turns" stop is the player's explicit
+        // "walk it anyway". Remember that for THIS plan, so the same stop is not raised again and
+        // the button is not a dead end. A fresh 计算 clears both flags.
+        if (!autopilot && plan != null && quietStopPlan == plan) {
+            losingAckPlan = plan;
+        }
         if (!autopilot && !Gameplay.hasPlan()) {
             // Turning autopilot on without a plan is a request to solve and go, not an error.
             if (!Gameplay.inFight()) {
@@ -5543,6 +5668,7 @@ public final class Gameplay {
         return pending != null;
     }
 
+
     /** Probe hook (S212, B158): the planned answer still held for a screen that has not opened yet. */
     public static String pendingChoiceForTest() {
         return pendingChoice;
@@ -5581,9 +5707,13 @@ public final class Gameplay {
                 + " status=" + status;
     }
 
+    /** Probe hook (S335/S336): set the quiet-line re-solve allowance (0 fresh, 3 exhausted). */
+    public static void setQuietReplansForTest(int n) {
+        quietReplans = Math.max(0, n);
+    }
+
     /** Probe hook (S127): feed the drift path one step, to prove it no longer drops the plan. */
-    public static void driftForTest() {
-        if (plan != null && plan.plan != null && step < plan.plan.size()) {
+    public static void driftForTest() {        if (plan != null && plan.plan != null && step < plan.plan.size()) {
             // B147: "" on both sides means "no live evidence", which is what this hook has.
             Gameplay.noteDriftAndContinue(plan.plan.get(step), Digest.ofCurrent(), "", "");
         }

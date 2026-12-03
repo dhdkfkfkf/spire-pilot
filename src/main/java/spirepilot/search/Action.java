@@ -134,6 +134,21 @@ public final class Action {
     public boolean escaped;
 
     /**
+     * True for the "结束回合" steps {@link Solver#finishLine} APPENDS to a losing line so the panel
+     * can show the whole fight ("... and you die here"). They are display continuation, not search
+     * decisions: the search never scored them and the live hand may well be able to play.
+     *
+     * <p>Executing them is what produced the "every turn just ends, HP drains to zero" report:
+     * a no-win line end with up to eight appended end turns, autopilot walked them one after
+     * another, and only the 1.7.4 guard stood in the way. That guard needs a live playable card AND
+     * a predicted hit, so a turn that drew only unplayable cards -- or a sandbox that under-predicted
+     * the damage -- let the line bleed out. Autopilot must stop at the first padded step instead;
+     * a manual click or a second 自动 press (the explicit "walk this line to its end") may still
+     * execute it.
+     */
+    public boolean padding;
+
+    /**
      * B165 (user m17933/m17993): whether the sandbox draw for this step went through the normalized
      * open-screen random (see {@code spirepilot.mirror.DiscoveryRandom}).
      *
@@ -337,6 +352,7 @@ public final class Action {
         a.materialUuids = materialUuids;
         a.materialDisplay = materialDisplay;
         a.glyph = glyph;
+        a.padding = padding;
         return a;
     }
 
@@ -450,6 +466,7 @@ public final class Action {
         a.materialUuids = materialUuids;
         a.materialDisplay = materialDisplay;
         a.glyph = glyph;
+        a.padding = padding;
         return a;
     }
 
