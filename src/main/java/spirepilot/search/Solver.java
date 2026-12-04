@@ -638,6 +638,8 @@ public final class Solver {
     private static int diagSameLayerDup;
     private static int diagSameLayerMerged;
     private static int diagScoreCalls;
+    private static int diagAdmitForks;
+    private static int diagLateForks;
     private static int diagCaptureCalls;
     private static long diagCaptureNanos;
     private static long diagUndoNanos;
@@ -661,6 +663,8 @@ public final class Solver {
         diagSameLayerDup = 0;
         diagSameLayerMerged = 0;
         diagScoreCalls = 0;
+        diagAdmitForks = 0;
+        diagLateForks = 0;
         diagCaptureCalls = 0;
         diagCaptureNanos = 0;
         diagUndoNanos = 0;
@@ -701,6 +705,8 @@ public final class Solver {
                 + " replayForks=" + diagReplayForks
                 + " sameLayerDup=" + diagSameLayerDup
                 + " sameLayerMerged=" + diagSameLayerMerged
+                + " admitForks=" + diagAdmitForks
+                + " lateForks=" + diagLateForks
                 + " scoreCalls=" + diagScoreCalls
                 + " capUs=" + (diagCaptureCalls == 0 ? 0 : diagCaptureNanos / diagCaptureCalls / 1000L)
                 + " undoUs=" + (diagScoreCalls == 0 ? 0 : diagUndoNanos / diagScoreCalls / 1000L)
@@ -4807,6 +4813,31 @@ public final class Solver {
         return b.length() == 0 ? "other" : b.toString();
     }
 
+    /**
+     * The layer sort order (rank+noise, score, digest), usable as a total order from anywhere.
+     * Negative means {@code a} sorts before {@code b} (is kept first).
+     */
+    static int layerOrder(Node a, Node b) {
+        int rankA = a.rank + a.noise;
+        int rankB = b.rank + b.noise;
+        if (rankA != rankB) {
+            return rankB - rankA;
+        }
+        if (a.score != b.score) {
+            return b.score - a.score;
+        }
+        return a.digest.compareTo(b.digest);
+    }
+
+    /** PriorityQueue view: head is the WORST node of the current top set. */
+    static final java.util.Comparator<Node> LAYER_ORDER_WORST_FIRST =
+            new java.util.Comparator<Node>() {
+                @Override
+                public int compare(Node a, Node b) {
+                    return Solver.layerOrder(b, a);
+                }
+            };
+
     static ArrayList<Node> trimBeam(List<Node> sorted, int beam, int offset) {
         ArrayList<Node> out = new ArrayList<Node>();
         if (sorted == null || beam <= 0 || offset >= sorted.size()) {
@@ -5354,6 +5385,15 @@ public final class Solver {
         private final boolean twoPhase;
         /** B177 (user m23168): not final -- a widening rung raises the beam inside this session. */
         private int beamWidth;
+        /**
+         * Two-phase admission: the running best {@link #admissionWindow} children of this layer, in
+         * exactly the order the layer sort will use. A child that is still in this set when it is
+         * scored gets its world right away; the rest are only scored (apply -> undo) and, if the
+         * final trim keeps one, are materialized by the layer-end fallback.
+         */
+        private final java.util.PriorityQueue<Node> admission =
+                new java.util.PriorityQueue<Node>(256, Solver.LAYER_ORDER_WORST_FIRST);
+        private int admissionWindow;
         private final int maxLayer;
         private final long budgetMs;
         /** B177: not final -- every rung gets its own node cap on top of the nodes already run. */
@@ -6107,6 +6147,16 @@ public final class Solver {
             }
             if (this.next == null) {
                 this.next = new HashMap<StateKey, Node>();
+                this.admission.clear();
+                // Deliberately NOT effectiveBeam(): it advances the heap guard's latch, and calling
+                // it at layer start would change the OFF path's beam timing. The tier cap is a pure
+                // setting; if the live guard narrows the real beam, this window is merely a superset
+                // (kept nodes still get materialized by the layer-end fallback).
+                int admissionBeam = Math.min(this.beamWidth, spirepilot.search.Limits.beam());
+                // trimBeam's window is offset + 2*max(width, 24) (adaptiveBeam off = width is the
+                // beam), and the rollout rerank only reorders inside max(beam, 2*beam).
+                this.admissionWindow = Math.max(8,
+                        this.bandOffset + 2 * Math.max(admissionBeam, 24) + 8);
                 this.nodeIndex = 0;
                 this.actionIndex = 0;
                 this.currentActs = null;
@@ -6217,6 +6267,7 @@ public final class Solver {
                                     ? "?" : kept.materializeAction.label));
                         }
                         kept.world = child;
+                        ++diagLateForks;
                         kept.materializeParent = null;
                         kept.materializeAction = null;
                     }
@@ -6225,6 +6276,7 @@ public final class Solver {
                         this.frontier.get(i).world = null;
                     }
                 }
+                this.admission.clear();
                 this.frontier = arrayList2;
                 this.next = null;
                 ++this.layer;
@@ -6567,8 +6619,45 @@ public final class Solver {
                         this.dominantBlock.put(view.key, Integer.valueOf(view.block));
                     }
                 }
+                if (node2 != null) {
+                    // The better duplicate replaces this node; a world admitted for it can never
+                    // be kept now, and leaving it in the admission set would crowd out a live one.
+                    this.admission.remove(node2);
+                    if (node2.world != null) {
+                        node2.world = null;
+                    }
+                }
                 this.next.put(StateKey.of(layerKey), node3);
+                if (this.twoPhase && node3.materializeParent != null && this.admit(node3)) {
+                    World child = Solver.materializeTracked(node3.materializeParent,
+                            node3.materializeAction, node3.digest);
+                    if (child != null) {
+                        ++diagAdmitForks;
+                        node3.world = child;
+                        node3.materializeParent = null;
+                        node3.materializeAction = null;
+                    }
+                }
             }
+        }
+
+        /** Adds the child to the running top set; true means it is still there and may be kept. */
+        private boolean admit(Node node) {
+            if (this.admission.size() < this.admissionWindow) {
+                this.admission.add(node);
+                return true;
+            }
+            Node worst = this.admission.peek();
+            if (Solver.layerOrder(node, worst) < 0) {
+                this.admission.poll();
+                this.admission.add(node);
+                if (worst != node && worst.world != null) {
+                    // It can no longer reach trimBeam's window, so its clone is dead weight.
+                    worst.world = null;
+                }
+                return true;
+            }
+            return false;
         }
 
 

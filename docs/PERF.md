@@ -432,8 +432,30 @@ fork；需要把“层末 beam 选择”和“保留子节点的 world 物化”
 而 fork 已经只占节点成本的三分之一左右，靠省 fork 换不回来。原型保留在
 `perf/2.0-fork-reduction`，默认关闭，不合并、不发布。
 
-下一步的杠杆应该是**降低 fork 本身**（mid-term 的定向惰性复制）：profile 显示
-`AbstractDungeon.player` 单次 clone ≈102µs、`currMapNode` ≈96µs，占 fork 的六成以上；Step 0 的
-写集采样又显示一次出牌平均只改 0.05/0.14 张卡、≈2 个移动、≈0.5–0.7 个 power。按热字段做
-非透明共享/延迟复制，比在每候选上加 journal 更直接。增量式“候选进入当前 beam 才 fork”也能
-去掉二次 apply，但会改动 `trimBeam` 的“每类动作保底一行”选择，属于更大的重构，暂不在此分支做。
+## 2.0 Step 1c（已否决）：入场即 fork
+
+Step 1b 的失败点在“层末再 apply 一次”。Step 1c 直接去掉它：评分时维护一个**运行中的 top-W**
+（`Session.admission`，顺序与层排序完全一致：`rank+noise`、`score`、`digest`），
+候选仍在 top-W 里就当场 `materializeTracked` 物化（一次 fork），掉出 top-W 的候选只评分、
+不 fork；层末照旧 `trimBeam`，漏网的保留节点走原来的回退重放（`lateForks` 计数）。
+W = `bandOffset + 2*max(beam, 24) + 8`，正好覆盖 `trimBeam` 的 diversity 窗口。
+一个坑：W 不能用 `effectiveBeam()` 算——它会推进堆守卫的 latch，把 off 路径的 beam 时机也改掉。
+
+**结果（cap 20000，off/on/on/off 各取较快值）**：语义仍然一致（`match=true`、`lateForks=0`），
+但 fork 只少了一点，时间更慢：
+
+| 夹具 | off forks | on forks | off ms | on ms |
+| --- | --- | --- | --- | --- |
+| F2 | 20000 | 19303 | 7861 | 12206 |
+| F3x3 | 20000 | 16631 | 11534 | 14899 |
+
+**为什么这条线到底了**：frontier 只有 24 个节点，每个节点平均 2.4 个候选，所以**每层只有约 57
+个候选**；`trimBeam` 的 diversity 必须看到 `top-2*max(beam,24)=48` 才能选出 24 个，因此每层
+最多只能跳过约 9 次 fork。而 `UndoJournal` 要作用在全部约 57 个候选上（实测 `undo` 28–58µs，
+capture 摊薄约 31µs/候选）。即使假设一个“只 fork 最终 24 个”的完美准入，每层也只省 33 次
+fork ≈10ms，抵不过 journal 的 ≈5ms；而 fork 在节点成本里本来只占 31–34%。
+
+**结论**：1.9 的共享已经把 fork 从 354µs 降到 152µs（2.33×，`-Mode cost-fields` 同 JVM 实测）。
+剩余 fork 成本主要是每次都要复制的约 30 张牌（它们是可变的必要状态，不能共享）；一个节点约 1ms
+的成本里 apply 占约 37%、fork 占约 31%。再往下需要换状态模型（持久化/COW），不是再加一个
+journal 或共享字段能到的。Step 1b/1c 的原型都保留在 `search.twoPhaseFork` 后面，**默认关闭**。
