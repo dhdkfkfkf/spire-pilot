@@ -292,6 +292,8 @@ public final class SolverMod implements PostInitializeSubscriber, PostUpdateSubs
             } else if ("undo-check".equals(mode)) {
                 // 2.0 Step 1a: apply/undo on one working world vs a fork, digest for digest.
                 spirepilot.probe.UndoProbe.run();
+            } else if ("two-phase-20k".equals(mode)) {
+                spirepilot.probe.TwoPhaseProbe.run(20000);
             } else if ("two-phase".equals(mode)) {
                 // 2.0 Step 1b: the same fixture/cap with search.twoPhaseFork off vs on.
                 spirepilot.probe.TwoPhaseProbe.run();

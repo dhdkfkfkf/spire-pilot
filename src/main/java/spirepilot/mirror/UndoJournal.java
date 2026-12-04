@@ -52,7 +52,24 @@ public final class UndoJournal {
                 new java.util.HashMap<AbstractMonster, java.util.ArrayList<AbstractPower>>();
         final java.util.List<AbstractMonster> intentMonsters = new ArrayList<AbstractMonster>();
         final java.util.List<Integer> intentDmgValues = new ArrayList<Integer>();
+        // AbstractMonster.move is a reference, so ObjState (primitives only) does not cover it.
+        // The first apply sets intentDmg from move.baseDamage; if a later end-turn candidate swaps
+        // move and undo leaves it swapped, re-applying the same card recalculates intentDmg from the
+        // NEW move while intent/nextMove stay restored -- digest looks right (dm is restored) but the
+        // next expansion is wrong. Restore the reference too.
+        final java.util.List<AbstractMonster> moveObjMonsters = new ArrayList<AbstractMonster>();
+        final java.util.List<Object> moveObjValues = new ArrayList<Object>();
         private static final Field INTENT_DMG = intentField();
+        private static final Field MOVE = moveField();
+        private static Field moveField() {
+            try {
+                Field f = AbstractMonster.class.getDeclaredField("move");
+                f.setAccessible(true);
+                return f;
+            } catch (Throwable t) {
+                return null;
+            }
+        }
         private static Field intentField() {
             try {
                 Field f = AbstractMonster.class.getDeclaredField("intentDmg");
@@ -118,6 +135,14 @@ public final class UndoJournal {
                         s.powersRef.put(m, m.powers);
                         s.list(m.powers);
                         s.powerStates(m.powers);
+                        if (MOVE != null) {
+                            try {
+                                s.moveObjMonsters.add(m);
+                                s.moveObjValues.add(MOVE.get(m));
+                            } catch (Throwable ignored) {
+                                // unreadable: the rest of the snapshot still applies
+                            }
+                        }
                         if (m.moveHistory != null) {
                             s.moveRef.put(m, m.moveHistory);
                             s.list(m.moveHistory);
@@ -237,6 +262,15 @@ public final class UndoJournal {
                         INTENT_DMG.setInt(intentMonsters.get(i), intentDmgValues.get(i).intValue());
                     } catch (Throwable ignored) {
                         // surfaces as a digest mismatch
+                    }
+                }
+            }
+            if (MOVE != null) {
+                for (int i = 0; i < moveObjMonsters.size(); i++) {
+                    try {
+                        MOVE.set(moveObjMonsters.get(i), moveObjValues.get(i));
+                    } catch (Throwable ignored) {
+                        // surfaces as a digest mismatch on the next materialization
                     }
                 }
             }

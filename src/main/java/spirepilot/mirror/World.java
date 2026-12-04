@@ -609,6 +609,24 @@ public final class World {
 
     // ------------------------------------------------------------------ read back
 
+    /**
+     * 2.0 two-phase: a shallow copy of the root cells. A scoring pass applies to this world and
+     * undo restores the objects in place; readBack, however, replaces cells with the applied
+     * state. Save the array before readBack and put it back after undo so the next candidate
+     * installs from the parent state again.
+     */
+    public Object[] cellsSnapshot() {
+        return cells.clone();
+    }
+
+    /** Restore a snapshot from {@link #cellsSnapshot()}. */
+    public void restoreCells(Object[] snapshot) {
+        if (snapshot == null || cells == null) {
+            return;
+        }
+        System.arraycopy(snapshot, 0, cells, 0, Math.min(snapshot.length, cells.length));
+    }
+
     /** Reads the engine's post-step values back into this world. Call while installed. */
     public void readBack() {
         if (!installed) {

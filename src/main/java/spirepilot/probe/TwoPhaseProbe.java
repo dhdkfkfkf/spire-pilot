@@ -22,9 +22,14 @@ public final class TwoPhaseProbe {
     }
 
     public static void run() {
+        run(3000);
+    }
+
+    /** Same A/B at a caller-chosen node cap (20k for the long-run profile). */
+    public static void run(int cap) {
         try {
-            f2(3000);
-            threeMonsters(3000);
+            f2(cap);
+            threeMonsters(cap);
         } catch (Throwable t) {
             Log.error("two-phase probe failed", t);
         } finally {
@@ -64,8 +69,15 @@ public final class TwoPhaseProbe {
     }
 
     private static void compare(String tag, Synthetic.Spec spec, int cap) {
-        Run off = run(spec, cap, false);
-        Run on = run(spec, cap, true);
+        // JIT/GC warm-up is material here: the first arm of a process can measure 30-60% slower on
+        // identical work. Alternate the order and keep the faster sample per arm (best-case is the
+        // least noisy estimator for a CPU-bound search).
+        Run off1 = run(spec, cap, false);
+        Run on1 = run(spec, cap, true);
+        Run on2 = run(spec, cap, true);
+        Run off2 = run(spec, cap, false);
+        Run off = off1.ms <= off2.ms ? off1 : off2;
+        Run on = on1.ms <= on2.ms ? on1 : on2;
         String op = planOf(off.result);
         String np = planOf(on.result);
         boolean match = off.result.win == on.result.win
@@ -73,6 +85,8 @@ public final class TwoPhaseProbe {
                 && off.result.predictedTurns == on.result.predictedTurns
                 && off.score == on.score
                 && op.equals(np);
+        Log.info("TWOPHASE " + tag + " ms off1=" + off1.ms + " off2=" + off2.ms
+                + " on1=" + on1.ms + " on2=" + on2.ms);
         Log.info("TWOPHASE " + tag + " cap=" + cap + " match=" + match
                 + " off[win=" + off.result.win + " score=" + off.score
                 + " hp=" + off.result.hpLoss + " turns=" + off.result.predictedTurns
@@ -81,7 +95,7 @@ public final class TwoPhaseProbe {
                 + " on[win=" + on.result.win + " score=" + on.score
                 + " hp=" + on.result.hpLoss + " turns=" + on.result.predictedTurns
                 + " steps=" + on.result.plan.size() + " nodes=" + on.result.nodes
-                + " forks=" + on.forks + "]");
+                + " forks=" + on.forks + " ms=" + on.ms + "]");
         if (!match) {
             Log.warn("TWOPHASE " + tag + " PLAN off=" + op);
             Log.warn("TWOPHASE " + tag + " PLAN on =" + np);
@@ -93,18 +107,23 @@ public final class TwoPhaseProbe {
         Synthetic.build(spec, new Synthetic.SyntheticStep());
         Driver.drain(4000, 800L);
         World root = World.captureLive();
+        Solver.resetProfileForTest();
         Solver.Session session = new Solver.Session(root, 24, 96, Long.MAX_VALUE / 8L, cap, 0);
         long deadline = System.currentTimeMillis() + 600000L;
+        long start = System.nanoTime();
         while (!session.finished() && System.currentTimeMillis() < deadline) {
             session.advance(50L);
         }
+        long elapsedMs = (System.nanoTime() - start) / 1000000L;
         Run r = new Run();
+        r.ms = elapsedMs;
         r.result = session.result();
         r.score = Solver.lastBestScoreForTest();
         r.forks = forksOf(Solver.candidateDiag());
+        Log.info("TWOPHASE profile " + (twoPhase ? "on " : "off") + " " + Solver.profileLine());
         Log.info("TWOPHASE " + (twoPhase ? "on " : "off") + " nodes=" + session.nodes()
                 + " expansions=" + session.expansions() + " forks=" + r.forks
-                + " | " + Solver.candidateDiag());
+                + " ms=" + r.ms + " | " + Solver.candidateDiag());
         Limits.overrideForTest("search.twoPhaseFork", null);
         try { World.forceRestore(); } catch (Throwable ignored) { }
         return r;
@@ -153,6 +172,7 @@ public final class TwoPhaseProbe {
         Solver.Result result;
         int score;
         int forks;
+        long ms;
     }
 
     private static void done() {

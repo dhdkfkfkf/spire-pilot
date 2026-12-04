@@ -390,20 +390,50 @@ pumpUntilSelection → trimPresentation → 读 digest → undo → 读 digest`�
 下一步：两阶段展开——评分阶段在同一 working world 上 apply/undo，beam 只对**保留的子节点**
 fork；需要把“层末 beam 选择”和“保留子节点的 world 物化”拆开。
 
-## 2.0 Step 1b（原型，未通过）：两阶段展开
+## 2.0 Step 1b（原型，默认关闭）：两阶段展开
 
-`search.twoPhaseFork`（默认 **off**）：候选在父 world 上 `apply → undo`（`UndoJournal`），beam 只对保留
-的子节点 fork；屏幕动作回退到旧路径。`-Mode two-phase` 用同一夹具、同一 cap 跑 off/on 对比。
+`search.twoPhaseFork`（默认 **off**）：候选在父 world 上 `apply → undo`（`UndoJournal`）并读
+`Choice`，不 fork；层末 beam 只对**保留的子节点**物化：`materializeTracked` 在同一个父 world 上
+重放该 action → `readBack()` → fork 已应用状态 → undo + `restoreCells`。屏幕动作回退到旧的
+`materializeChild`/`expand` 路径。`-Mode two-phase`（3k）与 `-Mode two-phase-20k` 用同一夹具、
+同一 cap 跑 off/on 对比，交替顺序、每个 arm 取两次较快值，避免 JIT 冷启动偏向第二个 arm。
 
-**结果**：层 2 的保留节点 `痛击 → 大颚虫` 在评分时子状态是 `JawWorm:32/40 ... dm=7`，物化同一
-parent + 同一 action 时变成 `dm=11`（`intentDmg` 7→11），`materialize` 的 digest 断言因此中止。
+**先修掉的错误**：首轮流物化时 `JawWorm` 的 digest `dm=7` 在重放后变成 `dm=11`，断言中止。
+根因不在评分/物化路径的 settle 差异，而在 `UndoJournal`：`ObjState` 只快照原始类型/字符串/枚举，
+`AbstractMonster.move` 是 `EnemyMoveInfo` **引用**，没有被恢复。同一层里先评分的卡牌看到旧
+`move`；后续 end-turn 候选把 `move` 换成下一招，undo 只恢复了 `intent/nextMove/intentDmg`，于是
+层末重放时 `applyPowers()` 用新 `move.baseDamage` 重算 `intentDmg`，而 `intent` 仍是恢复后的值
+（`ATTACK_DEFEND` + `dm=11`），digest 里只有 `dm` 不同。`UndoJournal` 现在显式恢复 `move` 引用
+（`MOVE` 反射字段）；undo-check 仍全绿。另外 `UndoJournal` 改为**每个父 world 只 capture 一次**
+（同一节点的所有候选共享同一份干净快照），capture 从每候选一次降为每节点一次。
 
-已排除（都不改变结论）：四个 VFX 列表的恢复、`MathUtils.random` 与 9 条 Megacrit RNG 的**原地**
-回退、monster `damage` 列表的**字段引用**、private `intentDmg` 的显式恢复、卡牌 `multiDamage`、
-GAM `currentAction/previousAction/turnStartCurrentAction/lastCard`、以及 `readBack()` 的顺序。
-评分/物化两条路径在 `Legal.apply + pump + trim + readChoice` 上已经对齐，剩余差异尚未定位。
+**等价性（硬门槛）**：F2、F3x3 在 cap 3000 与 20000 下 `win/score/hpLoss/turns/plan` 全部一致，
+每个保留子节点的物化 digest 断言通过。fork 数（cap 20000）：
 
-**结论**：原型保留在 `perf/2.0-fork-reduction`，默认关闭，不启用、不合并。下一步二选一：
-1. 找出 fork 路径在 `readChoice` 之前还 settle 了什么（`intentDmg` 是唯一差异字段）；
-2. 换物化点：apply 之后立即复制 parent 的 `cells` 再 undo，用这份 cells 构造 child，彻底绕开
-   “重新 apply 一次”的路径差异。
+| 夹具 | off forks | on forks |
+| --- | --- | --- |
+| F2 | 20000 | 10682 |
+| F3x3 | 20000 | 6904 |
+
+**但并没有稳定变快**，所以默认关闭、不启用。`-Mode two-phase` 的 per-arm profile（cap 3000）：
+
+| 夹具 | arm | fork | apply | readBack | digest | install+uninstall |
+| --- | --- | --- | --- | --- | --- | --- |
+| F2 | off | 943ms (34%) | 1117ms | 297ms | 55ms | 340ms |
+| F3x3 | off | 1235ms (46%) | 926ms | 237ms | 33ms | 250ms |
+
+成本账：两阶段省掉 `(N-K)` 次 fork，但要付 `N × (undo + 摊薄 capture)`（约 58µs/候选），
+并且每个保留子节点 `K` 在层末**再 apply+pump+readBack+digest 一次**再 fork。F2 的 fork 只占
+34%，K/N≈43%，二次 apply 的成本超过省下的 fork；F3x3 的 fork 占 46%、K/N≈35%，才勉强打平/小赢。
+交替 4 次取较快值：F2 off 1327ms / on 2051ms；F3x3 off 1792ms / on 1652ms——符号随夹具翻转，
+没有可依赖的收益。
+
+**结论**：两阶段的价值是证明“评分/撤销”语义可对齐，但它把每个保留子节点的 apply/pump 做两遍，
+而 fork 已经只占节点成本的三分之一左右，靠省 fork 换不回来。原型保留在
+`perf/2.0-fork-reduction`，默认关闭，不合并、不发布。
+
+下一步的杠杆应该是**降低 fork 本身**（mid-term 的定向惰性复制）：profile 显示
+`AbstractDungeon.player` 单次 clone ≈102µs、`currMapNode` ≈96µs，占 fork 的六成以上；Step 0 的
+写集采样又显示一次出牌平均只改 0.05/0.14 张卡、≈2 个移动、≈0.5–0.7 个 power。按热字段做
+非透明共享/延迟复制，比在每候选上加 journal 更直接。增量式“候选进入当前 beam 才 fork”也能
+去掉二次 apply，但会改动 `trimBeam` 的“每类动作保底一行”选择，属于更大的重构，暂不在此分支做。

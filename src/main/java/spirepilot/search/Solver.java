@@ -637,6 +637,16 @@ public final class Solver {
     private static int diagReplayForks;
     private static int diagSameLayerDup;
     private static int diagSameLayerMerged;
+    private static int diagScoreCalls;
+    private static int diagCaptureCalls;
+    private static long diagCaptureNanos;
+    private static long diagUndoNanos;
+    // Two-phase reuses one parent world for every candidate of a node, and undo returns that world
+    // to the same clean state each time. So one journal per world is enough: capturing it per
+    // candidate was the dominant new cost (measured 106-191us vs a 134us fork).
+    private static World journalWorld;
+    private static spirepilot.mirror.UndoJournal journalSnapshot;
+    private static Object[] journalCells;
     /** Index: 0 card, 1 potion, 2 end, 3 sel, 4 other. */
     private static final int[] diagCandidatesByKind = new int[5];
     private static final int[] diagForksByKind = new int[5];
@@ -650,6 +660,13 @@ public final class Solver {
         diagReplayForks = 0;
         diagSameLayerDup = 0;
         diagSameLayerMerged = 0;
+        diagScoreCalls = 0;
+        diagCaptureCalls = 0;
+        diagCaptureNanos = 0;
+        diagUndoNanos = 0;
+        journalWorld = null;
+        journalSnapshot = null;
+        journalCells = null;
         java.util.Arrays.fill(diagCandidatesByKind, 0);
         java.util.Arrays.fill(diagForksByKind, 0);
     }
@@ -684,6 +701,9 @@ public final class Solver {
                 + " replayForks=" + diagReplayForks
                 + " sameLayerDup=" + diagSameLayerDup
                 + " sameLayerMerged=" + diagSameLayerMerged
+                + " scoreCalls=" + diagScoreCalls
+                + " capUs=" + (diagCaptureCalls == 0 ? 0 : diagCaptureNanos / diagCaptureCalls / 1000L)
+                + " undoUs=" + (diagScoreCalls == 0 ? 0 : diagUndoNanos / diagScoreCalls / 1000L)
                 + " candByKind=[card=" + diagCandidatesByKind[0]
                 + ",potion=" + diagCandidatesByKind[1]
                 + ",end=" + diagCandidatesByKind[2]
@@ -714,6 +734,22 @@ public final class Solver {
     }
 
     /**
+     * The journal for {@code parent}'s clean state, captured once and reused for every candidate of
+     * that world. Requires the world installed (capture reads the live engine statics).
+     */
+    private static spirepilot.mirror.UndoJournal journalFor(World parent) {
+        if (parent != journalWorld || journalSnapshot == null) {
+            long t0 = System.nanoTime();
+            journalSnapshot = spirepilot.mirror.UndoJournal.capture();
+            journalCells = parent.cellsSnapshot();
+            journalWorld = parent;
+            diagCaptureNanos += System.nanoTime() - t0;
+            ++diagCaptureCalls;
+        }
+        return journalSnapshot;
+    }
+
+    /**
      * 2.0 two-phase scoring: apply the action to the PARENT world, read the child's Choice, and undo
      * the step. No fork. Returns null when the action opens a screen (the caller falls back to the
      * normal fork path) or when the step fails.
@@ -723,10 +759,15 @@ public final class Solver {
      */
     static Choice expandScoreOnly(World parent, Action action, int n) {
         Choice probe = new Choice();
+        long installStart = System.nanoTime();
         parent.install();
+        Solver.profile.install += System.nanoTime() - installStart;
         spirepilot.mirror.UndoJournal journal = null;
+        Object[] savedCells = null;
         try {
-            journal = spirepilot.mirror.UndoJournal.capture();
+            journal = Solver.journalFor(parent);
+            savedCells = Solver.journalCells;
+            ++diagScoreCalls;
             if (action != null) {
                 action.turnBefore = GameActionManager.turn;
                 action.turnAfter = action.turnBefore;
@@ -734,7 +775,9 @@ public final class Solver {
             long rngBefore = spirepilot.mirror.DiscoveryRandom.count();
             java.util.List<String> playedBefore = Solver.cardsPlayedNames();
             if (action != null) {
+                long applyStart = System.nanoTime();
                 Legal.apply(action);
+                Solver.profile.apply += System.nanoTime() - applyStart;
             }
             if (Driver.pumpUntilSelection(24)) {
                 // A screen opened. The fork path answers and forks it; this prototype does not.
@@ -756,10 +799,10 @@ public final class Solver {
             probe.choicePrints = "";
             probe.screenKinds = "";
             parent.trimPresentation();
-            // expandCore reads its outcome after readBack(); mirror that so the scored digest is
-            // the same state the search records (readBack can settle pending static state).
+            long readBackStart = System.nanoTime();
             parent.readBack();
             Solver.readChoice(probe);
+            Solver.profile.readBack += System.nanoTime() - readBackStart;
             if (action != null) {
                 action.escaped = probe.escaped;
             }
@@ -770,12 +813,16 @@ public final class Solver {
             return null;
         } finally {
             if (journal != null) {
+                long undoStart = System.nanoTime();
                 journal.undo();
-                // readBack above copied the applied statics into the world's cells; write the
-                // restored statics back so the next candidate installs from the parent state.
-                try { parent.readBack(); } catch (Throwable ignored) { }
+                diagUndoNanos += System.nanoTime() - undoStart;
             }
-            try { parent.uninstall(); } catch (Throwable ignored) { }
+            parent.restoreCells(savedCells);
+            try {
+                long uninstallStart = System.nanoTime();
+                parent.uninstall();
+                Solver.profile.uninstall += System.nanoTime() - uninstallStart;
+            } catch (Throwable ignored) { }
         }
     }
 
@@ -798,6 +845,74 @@ public final class Solver {
         Log.warn("two-phase materialize: expected=" + expectedDigest
                 + " action=" + (action == null ? "?" : action.label) + " got=" + got);
         return null;
+    }
+
+    /**
+     * 2.0 two-phase materialization: re-apply the kept action on the PARENT (the same path the
+     * scoring pass used), readBack so its cells hold the applied state, then fork that applied
+     * state. One fork per kept child, and no second engine path to disagree with the digest.
+     * Undo + cellsSnapshot/restoreCells put the parent back for the next kept sibling.
+     */
+    static World materializeTracked(World parent, Action action, String expectedDigest) {
+        long installStart = System.nanoTime();
+        parent.install();
+        Solver.profile.install += System.nanoTime() - installStart;
+        spirepilot.mirror.UndoJournal journal = null;
+        Object[] savedCells = null;
+        try {
+            journal = Solver.journalFor(parent);
+            savedCells = Solver.journalCells;
+            ++diagScoreCalls;
+            if (action != null) {
+                action.turnBefore = GameActionManager.turn;
+                action.turnAfter = action.turnBefore;
+            }
+            if (action != null) {
+                long applyStart = System.nanoTime();
+                Legal.apply(action);
+                Solver.profile.apply += System.nanoTime() - applyStart;
+            }
+            if (Driver.pumpUntilSelection(24)) {
+                return null;
+            }
+            if (action != null) {
+                action.turnAfter = Solver.turnAfterOf(action.turnBefore);
+            }
+            parent.trimPresentation();
+            long readBackStart = System.nanoTime();
+            parent.readBack();
+            Choice probe = new Choice();
+            Solver.readChoice(probe);
+            Solver.profile.readBack += System.nanoTime() - readBackStart;
+            if (expectedDigest == null || !expectedDigest.equals(probe.digest)) {
+                Log.warn("two-phase tracked materialize: expected=" + expectedDigest
+                        + " got=" + probe.digest + " action="
+                        + (action == null ? "?" : action.label));
+                return null;
+            }
+            long forkStart = System.nanoTime();
+            World child = parent.fork();
+            Solver.profile.fork += System.nanoTime() - forkStart;
+            ++diagForks;
+            ++diagForksByKind[kindIndex(action)];
+            child.setDigest(probe.digest);
+            return child;
+        } catch (Throwable t) {
+            Solver.noteExpandFailure(t);
+            return null;
+        } finally {
+            if (journal != null) {
+                long undoStart = System.nanoTime();
+                journal.undo();
+                diagUndoNanos += System.nanoTime() - undoStart;
+            }
+            parent.restoreCells(savedCells);
+            try {
+                long uninstallStart = System.nanoTime();
+                parent.uninstall();
+                Solver.profile.uninstall += System.nanoTime() - uninstallStart;
+            } catch (Throwable ignored) { }
+        }
     }
 
     /** Candidate actions collapsed by {@link #canonicalCandidates(List)} in the last search. */
@@ -1969,6 +2084,15 @@ public final class Solver {
 
     public static String profileLine() {
         return profile.line();
+    }
+
+    /** Probe-only: zero the B170 span counters so one arm's profile line describes only that arm. */
+    public static void resetProfileForTest() {
+        profile = new Profile();
+        World.tClone = 0L;
+        World.tContainer = 0L;
+        World.tColor = 0L;
+        resetSlowSteps();
     }
 
     public static int lastTranspositions() {
@@ -6080,8 +6204,12 @@ public final class Solver {
                             throw new IllegalStateException(
                                     "two-phase: kept node has no parent to materialize from");
                         }
-                        World child = Solver.materializeChild(kept.materializeParent,
+                        World child = Solver.materializeTracked(kept.materializeParent,
                                 kept.materializeAction, kept.digest);
+                        if (child == null) {
+                            child = Solver.materializeChild(kept.materializeParent,
+                                    kept.materializeAction, kept.digest);
+                        }
                         if (child == null) {
                             throw new IllegalStateException("two-phase: kept child " + kept.digest
                                     + " did not reproduce from action "
