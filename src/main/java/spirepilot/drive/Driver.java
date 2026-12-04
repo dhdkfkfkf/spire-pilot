@@ -254,6 +254,51 @@ public final class Driver {
      */
     public static final java.util.Map<String, long[]> actionNanos =
             new java.util.HashMap<String, long[]>();
+    /**
+     * Low-overhead per-frame probe: class in flight BEFORE the update, update nanos, updates, and
+     * sampled no-progress frames (every 4th update only, so the hash is not paid per frame).
+     */
+    public static boolean measureFrames;
+    public static final java.util.Map<String, long[]> frameClasses =
+            new java.util.HashMap<String, long[]>();
+    /** Time the drain loop spends OUTSIDE engineFrame (checks + room object pump). */
+    public static long loopNanos;
+    public static long idleFrames;
+    public static long noProgressSamples;
+    public static long noProgressFrames;
+
+    public static void resetFrameCounters() {
+        frameClasses.clear();
+        loopNanos = 0L;
+        idleFrames = 0L;
+        noProgressSamples = 0L;
+        noProgressFrames = 0L;
+    }
+
+    /** One line per class, largest update time first; plus the loop overhead and sample rates. */
+    public static String frameReport() {
+        java.util.List<java.util.Map.Entry<String, long[]>> all =
+                new java.util.ArrayList<java.util.Map.Entry<String, long[]>>(frameClasses.entrySet());
+        java.util.Collections.sort(all, new java.util.Comparator<java.util.Map.Entry<String, long[]>>() {
+            public int compare(java.util.Map.Entry<String, long[]> a,
+                               java.util.Map.Entry<String, long[]> b) {
+                return Long.compare(b.getValue()[0], a.getValue()[0]);
+            }
+        });
+        StringBuilder sb = new StringBuilder("frames: classes=" + frameClasses.size()
+                + " idle=" + idleFrames + " loopMs=" + (loopNanos / 1000000L)
+                + " noProgress=" + noProgressFrames + "/" + noProgressSamples
+                + (noProgressSamples == 0 ? "" : " (" + (noProgressFrames * 100L / noProgressSamples) + "%)"));
+        for (int i = 0; i < all.size() && i < 12; i++) {
+            long[] v = all.get(i).getValue();
+            long us = v[1] == 0 ? 0 : v[0] / v[1] / 1000L;
+            String np = v[3] == 0 ? "-" : (v[2] * 100L / v[3]) + "%";
+            sb.append(" | ").append(all.get(i).getKey())
+                    .append('=').append(v[0] / 1000000L).append("ms/").append(v[1]).append('x')
+                    .append('(').append(us).append("us,np=").append(np).append(')');
+        }
+        return sb.toString();
+    }
 
     public static void resetCostCounters() {
         updateNanos = 0;
@@ -448,6 +493,7 @@ public final class Driver {
         int unchanged = 0;
         int idleStreak = 0;
         for (int i = 0; i < maxSteps; i++) {
+            long iterStart = measureFrames ? System.nanoTime() : 0L;
             // B128 (user m05245): the game's own frame for a player who is leaving the fight. Runs
             // before the idle test, because the escape is a PLAYER animation: the action queues are
             // empty for its whole duration, so an idle check that did not know about it would call
@@ -582,6 +628,13 @@ public final class Driver {
                 }
             }
             long updateStart = System.nanoTime();
+            if (measureFrames) {
+                loopNanos += updateStart - iterStart;
+            }
+            String frameClass = measureFrames ? (gam.currentAction == null ? "-"
+                    : simpleName(gam.currentAction.getClass())) : null;
+            long sampleBefore = measureFrames && (i & 3) == 0
+                    ? spirepilot.mirror.Digest.progressHash() : 0L;
             try {
                 engineFrame(gam);
             } catch (Throwable t) {
@@ -601,6 +654,18 @@ public final class Driver {
             }
             long updateTaken = System.nanoTime() - updateStart;
             updateNanos += updateTaken;
+            if (measureFrames) {
+                long[] slot = frameClasses.get(frameClass);
+                if (slot == null) {
+                    slot = new long[4];
+                    frameClasses.put(frameClass, slot);
+                }
+                slot[0] += updateTaken;
+                slot[1]++;
+                if ("-".equals(frameClass)) {
+                    idleFrames++;
+                }
+            }
             if (measureCost) {
                 String at = gam.currentAction == null ? "-"
                         : simpleName(gam.currentAction.getClass());
@@ -620,6 +685,17 @@ public final class Driver {
             // spins forever otherwise, which is the one failure mode that can hang a search node.
             if ((i & 3) == 0) {
                 long now = spirepilot.mirror.Digest.progressHash();
+                if (measureFrames) {
+                    noProgressSamples++;
+                    long[] slot = frameClasses.get(frameClass);
+                    if (slot != null) {
+                        slot[3]++;
+                        if (now == sampleBefore) {
+                            noProgressFrames++;
+                            slot[2]++;
+                        }
+                    }
+                }
                 // B128: the escape animation is progress the digest cannot see (only its timer
                 // moves, and at a small frame delta that takes ~50 frames -- long enough to trip
                 // the stall counter and report a node as stuck mid-escape).

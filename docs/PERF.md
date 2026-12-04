@@ -459,3 +459,25 @@ fork ≈10ms，抵不过 journal 的 ≈5ms；而 fork 在节点成本里本来�
 剩余 fork 成本主要是每次都要复制的约 30 张牌（它们是可变的必要状态，不能共享）；一个节点约 1ms
 的成本里 apply 占约 37%、fork 占约 31%。再往下需要换状态模型（持久化/COW），不是再加一个
 journal 或共享字段能到的。Step 1b/1c 的原型都保留在 `search.twoPhaseFork` 后面，**默认关闭**。
+
+## 2.0 Step 2（测量完成，未改代码）：apply / 每帧成本
+
+`-Mode cost-frames`：F3x3、cap 20000，`Driver.measureFrames` 打开（逐帧记录 update 前的
+action 类、update 纳秒；progressHash 每 4 帧采样一次，不按帧付哈希成本）。
+
+- 20000 节点 / 11148ms；engine update 890254 次（44.5/节点），update 合计 2125ms（19% wall）；
+  drain 循环自身的检查 674ms（6%）；`pumpRoomObjects` 537ms（update 的 25%）。
+- 按类（ms / 次数 / 每次 / 采样中不改变状态的 share）：
+  `-=706/54691/12.9us/0%`、`DrawCardAction=343/74405/4.6us/47%`、
+  `DamageAction=236/66744/3.5us/36%`、`WaitAction=146/54636/2.7us/78%`、
+  `ApplyPowerAction=113/20026/5.6us/92%`、`HandCheckAction=88/27752/3.2us/9%`、
+  `UseCardAction=84/71138/1.2us/78%`、`MakeTempCardInDiscardAction=37/8958/4.1us/100%`。
+- 全体采样帧 51% 不改变 progressHash；但高 np 的类都是 duration 时间窗口，B181 已证明**不能
+  整体加速**（Hexaghost Inferno 的灼伤升级与生成发生在不同窗口）。真正可跳的纯展示只有
+  `WaitAction`/`MakeTempCardInDiscard`/`ExhaustSpecificCard` 等，合计 <2% wall。
+- 同次 profile：fork 4817ms（43%）、apply 3160ms（28%）、readBack 963ms（9%）、
+  install 662ms（6%）、uninstall 353ms（3%）、digest 167ms（2%）。
+
+结论：apply 侧的现实收益约 2–5%，不值得承担等价性风险；每节点成本已经分散到
+fork/apply/readBack/install 四处，没有 20% 级的单点。若还要明显提速，只剩“同样答案用更少节点”
+（搜索质量/pruning）这一杠杆。
