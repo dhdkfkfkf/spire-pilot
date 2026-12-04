@@ -713,6 +713,93 @@ public final class Solver {
         return out.isEmpty() ? null : out.get(0).digest;
     }
 
+    /**
+     * 2.0 two-phase scoring: apply the action to the PARENT world, read the child's Choice, and undo
+     * the step. No fork. Returns null when the action opens a screen (the caller falls back to the
+     * normal fork path) or when the step fails.
+     *
+     * <p>The undo is {@link spirepilot.mirror.UndoJournal}, whose exactness is checked by
+     * `-Mode undo-check` (F2/F3x3/PW all green).
+     */
+    static Choice expandScoreOnly(World parent, Action action, int n) {
+        Choice probe = new Choice();
+        parent.install();
+        spirepilot.mirror.UndoJournal journal = null;
+        try {
+            journal = spirepilot.mirror.UndoJournal.capture();
+            if (action != null) {
+                action.turnBefore = GameActionManager.turn;
+                action.turnAfter = action.turnBefore;
+            }
+            long rngBefore = spirepilot.mirror.DiscoveryRandom.count();
+            java.util.List<String> playedBefore = Solver.cardsPlayedNames();
+            if (action != null) {
+                Legal.apply(action);
+            }
+            if (Driver.pumpUntilSelection(24)) {
+                // A screen opened. The fork path answers and forks it; this prototype does not.
+                return null;
+            }
+            if (action != null) {
+                action.turnAfter = Solver.turnAfterOf(action.turnBefore);
+                if (spirepilot.mirror.DiscoveryRandom.count() != rngBefore) {
+                    action.rngNormalized = true;
+                }
+            }
+            Solver.recordAutoPlaysInto(probe.autoPlays,
+                    action != null && action.isCard(),
+                    action != null ? action.cardName : "",
+                    playedBefore, Solver.cardsPlayedNames());
+            probe.choice = "";
+            probe.choiceDisplay = "";
+            probe.choiceUuids = "";
+            probe.choicePrints = "";
+            probe.screenKinds = "";
+            parent.trimPresentation();
+            // expandCore reads its outcome after readBack(); mirror that so the scored digest is
+            // the same state the search records (readBack can settle pending static state).
+            parent.readBack();
+            Solver.readChoice(probe);
+            if (action != null) {
+                action.escaped = probe.escaped;
+            }
+            probe.child = null;
+            return probe;
+        } catch (Throwable t) {
+            Solver.noteExpandFailure(t);
+            return null;
+        } finally {
+            if (journal != null) {
+                journal.undo();
+                // readBack above copied the applied statics into the world's cells; write the
+                // restored statics back so the next candidate installs from the parent state.
+                try { parent.readBack(); } catch (Throwable ignored) { }
+            }
+            try { parent.uninstall(); } catch (Throwable ignored) { }
+        }
+    }
+
+    /** Two-phase: rebuild the world for a child the beam kept, one fork. */
+    static World materializeChild(World parent, Action action, String expectedDigest) {
+        java.util.List<Choice> out = Solver.expand(parent, action, 2);
+        StringBuilder got = new StringBuilder();
+        for (int i = 0; i < out.size(); i++) {
+            Choice c = out.get(i);
+            if (c != null && c.digest != null) {
+                if (got.length() > 0) {
+                    got.append(" || ");
+                }
+                got.append(c.digest);
+                if (c.digest.equals(expectedDigest)) {
+                    return c.child;
+                }
+            }
+        }
+        Log.warn("two-phase materialize: expected=" + expectedDigest
+                + " action=" + (action == null ? "?" : action.label) + " got=" + got);
+        return null;
+    }
+
     /** Candidate actions collapsed by {@link #canonicalCandidates(List)} in the last search. */
     private static int equivMerged;
 
@@ -4268,6 +4355,8 @@ public final class Solver {
     private static final class Choice {
         World child;
         String digest;
+        /** Two-phase: the parent's digest at scoring time (diagnostic for materialization misses). */
+        String parentDigest;
         int hp;
         int potions;
         /** Sum of PotionBook.valueHp over the bar: what the potions still held are worth. */
@@ -4346,6 +4435,13 @@ public final class Solver {
     private static final class Node {
         /** 1.0.5 (B5): not final -- released once every action of this node was expanded. */
         World world;
+        /**
+         * 2.0 two-phase: set while {@link #world} is still null, so the layer-end keep step can
+         * rebuild exactly this child from its parent. Cleared once materialized.
+         */
+        World materializeParent;
+        Action materializeAction;
+        String materializeParentDigest;
         final List<Action> path;
         final int score;
         final int rank;
@@ -5130,6 +5226,8 @@ public final class Solver {
 
     public static final class Session {
         private final World root;
+        /** 2.0 prototype: score with apply/undo and fork only the children the beam keeps. */
+        private final boolean twoPhase;
         /** B177 (user m23168): not final -- a widening rung raises the beam inside this session. */
         private int beamWidth;
         private final int maxLayer;
@@ -5412,6 +5510,7 @@ public final class Solver {
             // G2: set the digest extras switch once at search entry, not per node.
             Digest.setKeyExtras(Limits.keyExtras());
             this.root = world;
+            this.twoPhase = Limits.twoPhaseFork();
             this.beamWidth = n;
             this.maxLayer = n2;
             this.budgetMs = l;
@@ -5967,6 +6066,37 @@ public final class Solver {
                         }
                     }
                 }
+                if (this.twoPhase) {
+                    // The layer is decided: only NOW fork the kept children, one fork each, from
+                    // the parent world that scored them. Every kept node was scored on that parent
+                    // and undone, so its digest must reproduce exactly; a miss aborts instead of
+                    // silently searching a different state.
+                    for (int i = 0; i < arrayList2.size(); i++) {
+                        Node kept = arrayList2.get(i);
+                        if (kept.world != null) {
+                            continue;
+                        }
+                        if (kept.materializeParent == null) {
+                            throw new IllegalStateException(
+                                    "two-phase: kept node has no parent to materialize from");
+                        }
+                        World child = Solver.materializeChild(kept.materializeParent,
+                                kept.materializeAction, kept.digest);
+                        if (child == null) {
+                            throw new IllegalStateException("two-phase: kept child " + kept.digest
+                                    + " did not reproduce from action "
+                                    + (kept.materializeAction == null
+                                    ? "?" : kept.materializeAction.label));
+                        }
+                        kept.world = child;
+                        kept.materializeParent = null;
+                        kept.materializeAction = null;
+                    }
+                    // The parents' worlds were only kept for this materialization.
+                    for (int i = 0; i < this.frontier.size(); i++) {
+                        this.frontier.get(i).world = null;
+                    }
+                }
                 this.frontier = arrayList2;
                 this.next = null;
                 ++this.layer;
@@ -6118,7 +6248,11 @@ public final class Solver {
                 // 1.0.5 (B5): every action of this node is expanded, so its deep clone is dead
                 // weight -- dropping the reference here lets a whole subtree's worth of copies be
                 // collected while the layer is still running.
-                node.world = null;
+                // 2.0 two-phase: the world IS the source for the kept children's materialization,
+                // so it lives until the layer-end keep step.
+                if (!this.twoPhase) {
+                    node.world = null;
+                }
                 ++this.nodeIndex;
                 this.actionIndex = 0;
                 this.currentActs = null;
@@ -6140,7 +6274,15 @@ public final class Solver {
             long digest0 = Solver.profile.digest;
             long uninstall0 = Solver.profile.uninstall;
             long loot0 = Solver.lootNanos;
-            List list = Solver.expand(node.world, action, 2);
+            List list;
+            if (this.twoPhase) {
+                Choice scored = Solver.expandScoreOnly(node.world, action, 2);
+                list = scored != null
+                        ? java.util.Collections.singletonList(scored)
+                        : Solver.expand(node.world, action, 2);
+            } else {
+                list = Solver.expand(node.world, action, 2);
+            }
             long stepUs = (System.nanoTime() - stepStart) / 1000L;
             if (stepUs >= Solver.SLOW_STEP_US) {
                 long lootMs = (Solver.lootNanos - loot0) / 1000000L;
@@ -6179,7 +6321,9 @@ public final class Solver {
                 if (choice.monsters != node.monsters) {
                     ++this.splitStates;
                 }
-                choice.child.setDigest(choice.digest);
+                if (choice.child != null) {
+                    choice.child.setDigest(choice.digest);
+                }
                 ArrayList<Action> arrayList = new ArrayList<Action>(node.path);
                 arrayList.add(Solver.actionFor(choice, action));
                 if (!choice.dead && arrayList.size() > this.deepestActions) {
@@ -6204,6 +6348,12 @@ public final class Solver {
                 int n2Score = this.deferPotionCost ? 0 : n2;
                 int n3 = Solver.score(n2s, n2Score, choice.win, choice.dead, this.layer + 1, choice.mhp, choice.block, choice.alive, saves, choice.gold - this.startGold, choice.looter) + (choice.win ? Solver.lootPoints(choice.loot) : 0) + (choice.win ? Solver.healPoints(choice.postHeal) : 0) + (choice.win ? GrowthCredit.valueOf(arrayList) : 0);
                 Node node3 = new Node(choice.child, arrayList, n3, Solver.rankOf(n3, choice.block, choice.energy, choice.powers), n, GameActionManager.turn, choice.win, choice.dead, choice.monsters, saves, choice.digest);
+                if (this.twoPhase && choice.child == null) {
+                    // Scored on the parent and undone; the kept subset gets a world at layer end.
+                    node3.materializeParent = node.world;
+                    node3.materializeAction = action;
+                    node3.materializeParentDigest = choice.parentDigest;
+                }
                 node3.positionKey = choice.positionKey;
                 node3.actKind = action.actionClass;
                 node3.postHeal = choice.postHeal;

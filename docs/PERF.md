@@ -389,3 +389,21 @@ pumpUntilSelection → trimPresentation → 读 digest → undo → 读 digest`�
 
 下一步：两阶段展开——评分阶段在同一 working world 上 apply/undo，beam 只对**保留的子节点**
 fork；需要把“层末 beam 选择”和“保留子节点的 world 物化”拆开。
+
+## 2.0 Step 1b（原型，未通过）：两阶段展开
+
+`search.twoPhaseFork`（默认 **off**）：候选在父 world 上 `apply → undo`（`UndoJournal`），beam 只对保留
+的子节点 fork；屏幕动作回退到旧路径。`-Mode two-phase` 用同一夹具、同一 cap 跑 off/on 对比。
+
+**结果**：层 2 的保留节点 `痛击 → 大颚虫` 在评分时子状态是 `JawWorm:32/40 ... dm=7`，物化同一
+parent + 同一 action 时变成 `dm=11`（`intentDmg` 7→11），`materialize` 的 digest 断言因此中止。
+
+已排除（都不改变结论）：四个 VFX 列表的恢复、`MathUtils.random` 与 9 条 Megacrit RNG 的**原地**
+回退、monster `damage` 列表的**字段引用**、private `intentDmg` 的显式恢复、卡牌 `multiDamage`、
+GAM `currentAction/previousAction/turnStartCurrentAction/lastCard`、以及 `readBack()` 的顺序。
+评分/物化两条路径在 `Legal.apply + pump + trim + readChoice` 上已经对齐，剩余差异尚未定位。
+
+**结论**：原型保留在 `perf/2.0-fork-reduction`，默认关闭，不启用、不合并。下一步二选一：
+1. 找出 fork 路径在 `readChoice` 之前还 settle 了什么（`intentDmg` 是唯一差异字段）；
+2. 换物化点：apply 之后立即复制 parent 的 `cells` 再 undo，用这份 cells 构造 child，彻底绕开
+   “重新 apply 一次”的路径差异。

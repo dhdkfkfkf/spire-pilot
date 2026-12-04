@@ -358,6 +358,18 @@ public final class Limits {
     }
 
     /**
+     * 2.0 prototype: score candidates by applying them to the parent world and undoing the step
+     * ({@link spirepilot.mirror.UndoJournal}), then fork only the children the beam keeps.
+     *
+     * <p>Off by default. The current reverse is a full-field snapshot (slower than the fork it
+     * replaces); this switch exists to A/B the architecture, not to ship. Screens fall back to the
+     * normal fork path.
+     */
+    public static boolean twoPhaseFork() {
+        return yes("search.twoPhaseFork", false);
+    }
+
+    /**
      * 1.0.5: show the in-hook frame timings (search / repair / preview / HUD) on the status line
      * while a search is running. Off by default: it is a diagnostic, not a playing aid.
      */
