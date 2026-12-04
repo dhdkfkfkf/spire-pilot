@@ -283,6 +283,12 @@ public final class SolverMod implements PostInitializeSubscriber, PostUpdateSubs
                 spirepilot.probe.CostProbe.run("long");
             } else if ("cost-repeat".equals(mode)) {
                 spirepilot.probe.CostProbe.run("repeat");
+            } else if ("candidates".equals(mode)) {
+                // 2.0 Step 0: candidate/fork/merge accounting for the "reduce forks" decision.
+                spirepilot.probe.CandidateProbe.candidates();
+            } else if ("write-fields".equals(mode)) {
+                // 2.0 Step 0: per-transition write-set sample (what a journal would have to record).
+                spirepilot.probe.CandidateProbe.writeFields();
             } else if ("longrun".equals(mode)) {
                 spirepilot.probe.LongRun.run(180000L, 10000L, true);
             } else if ("rollout".equals(mode)) {

@@ -339,3 +339,40 @@ mod 卡片字段（`baseValueModifiers`/`cardModifiers`/`multiCardPreview`）。
 克隆）。能做的是继续扩大**只读**白名单（presentation/masterDeck/spine 已吃掉 47.6% fork），
 剩下的每一项都有真实写路径。下一个可行方向是“克隆对象池”（复用已丢弃分支的对象，削 GC）或
 减少 fork 次数，两者都是设计级改动，不在 1.9 这一刀内。
+
+## 2.0 Step 0（2026-12-04）：减少 fork 的测量
+
+探针（不改搜索语义）：
+- `-Mode candidates`：一次固定 20k 搜索的候选/去重/fork/同层重复计数；
+- `-Mode write-fields`：父/子 world 逐字段 diff 的写集采样（每步真正被写的 card/power、
+  牌堆、怪字段、GAM/RNG）。
+
+**候选与同层重复**：
+
+| 夹具 | legal | TargetFocus 后 | fork | 同层重复 | 晋升回放 fork |
+|---|---:|---:|---:|---:|---:|
+| F2（2 怪，10 牌） | 21044 | 20000 | 20000 | **126（0.63%）** | 87 |
+| F3x3（3 怪，30 牌） | 20189 | 20001 | 20000 | **907（4.54%）** | 168 |
+
+`afterCanonical == legal`：同牌面同目标的牌已经在 `Legal` 生成端合并，`canonicalCandidates`
+没有额外可合并的。`TargetFocus` 丢掉 5.0% / 0.9%。同层重复是**不同动作到达同一 digest/位置键**
+（不 fork 就不知道结果），不是可在 fork 前用语法键判定的等价候选。结论：**候选级去重的实际上限
+就是这 0.6–4.5%，且大部分不可提前判定**；只值得补“同种药水不同槽位”这一条语法等价（这些夹具
+没有药水，收益 0）。
+
+**写集**（F3x3 84 个转移 / 力量夹具 PW 65 个转移）：
+
+| 指标 | F3x3 | PW |
+|---|---:|---:|
+| 平均被写的 card（print 变/新建/消失） | 0.05（max 1） | 0.14（max 1） |
+| 平均移动的 card（只换牌堆） | 1.95 | 3.06 |
+| 平均 power 变化 | 0.74（max 3） | 0.51（max 3） |
+| 平均怪字段变化 | 1.61 | 1.06 |
+
+top 字段：`P.hand`/`P.discard`（每步）、`P.energy`（79/84）、`P.block`、monster `hp/powers/intent`、
+`GAM.energyGained/turn`、`RNG.ai/shuffle`。兄弟候选的“被写 card”集合 Jaccard 为 **0**。
+
+结论：一次转移的**状态写集很小**（约 2–3 张牌移动、≤1 张牌面变化、≤3 个 power、1–2 个怪字段，
+加能量/格挡/GAM/RNG）。这支持“两阶段展开”原型：先在父 world 上 `apply → 读 digest/score →
+undo`（零 fork），beam 只对**保留的子节点** fork；预期 fork 数从候选总数（20k）降到每层 beam
+保留数之和（估 1–3k），同时 journal 只需记录这十几项变化。下一步做该原型与差分门禁，不先做对象池。

@@ -618,8 +618,93 @@ public final class Solver {
         rebuildPoisonList.clear();
         promotedSkippedPoisoned = 0;
         equivMerged = 0;
+        resetCandidateDiag();
         TurnPlan.reset();
         TargetFocus.reset();
+    }
+
+    /*
+     * 2.0 Step 0: candidate/fork/merge accounting for the "reduce forks" investigation. These are
+     * read-only counters -- no branch decision reads them -- and they reset with the search so a
+     * probe can report one search at a time. `-Mode candidates` prints them; the write-set sampler
+     * uses the two test hooks below.
+     */
+    private static int diagLegalCandidates;
+    private static int diagAfterCanonical;
+    private static int diagAfterTargetFocus;
+    private static int diagForks;
+    private static int diagComboForks;
+    private static int diagReplayForks;
+    private static int diagSameLayerDup;
+    private static int diagSameLayerMerged;
+    /** Index: 0 card, 1 potion, 2 end, 3 sel, 4 other. */
+    private static final int[] diagCandidatesByKind = new int[5];
+    private static final int[] diagForksByKind = new int[5];
+
+    private static void resetCandidateDiag() {
+        diagLegalCandidates = 0;
+        diagAfterCanonical = 0;
+        diagAfterTargetFocus = 0;
+        diagForks = 0;
+        diagComboForks = 0;
+        diagReplayForks = 0;
+        diagSameLayerDup = 0;
+        diagSameLayerMerged = 0;
+        java.util.Arrays.fill(diagCandidatesByKind, 0);
+        java.util.Arrays.fill(diagForksByKind, 0);
+    }
+
+    private static int kindIndex(Action a) {
+        if (a == null) {
+            return 4;
+        }
+        String k = a.kind;
+        if ("card".equals(k)) {
+            return 0;
+        }
+        if ("potion".equals(k)) {
+            return 1;
+        }
+        if ("end".equals(k)) {
+            return 2;
+        }
+        if ("sel".equals(k)) {
+            return 3;
+        }
+        return 4;
+    }
+
+    /** Step 0 hook: one line with the last search's candidate/fork/merge accounting. */
+    public static String candidateDiag() {
+        return "candidates: legal=" + diagLegalCandidates
+                + " afterCanonical=" + diagAfterCanonical
+                + " afterTargetFocus=" + diagAfterTargetFocus
+                + " forks=" + diagForks
+                + " comboForks=" + diagComboForks
+                + " replayForks=" + diagReplayForks
+                + " sameLayerDup=" + diagSameLayerDup
+                + " sameLayerMerged=" + diagSameLayerMerged
+                + " candByKind=[card=" + diagCandidatesByKind[0]
+                + ",potion=" + diagCandidatesByKind[1]
+                + ",end=" + diagCandidatesByKind[2]
+                + ",sel=" + diagCandidatesByKind[3]
+                + ",other=" + diagCandidatesByKind[4] + "]"
+                + " forkByKind=[card=" + diagForksByKind[0]
+                + ",potion=" + diagForksByKind[1]
+                + ",end=" + diagForksByKind[2]
+                + ",sel=" + diagForksByKind[3]
+                + ",other=" + diagForksByKind[4] + "]";
+    }
+
+    /** Step 0 hook: the candidate list one probe expansion would see. */
+    public static java.util.List<Action> candidatesForTest(World world) {
+        return Solver.candidates(world);
+    }
+
+    /** Step 0 hook: apply one action to a fork and hand back the first child world (or null). */
+    public static World expandChildForTest(World parent, Action action) {
+        java.util.List<Choice> out = Solver.expand(parent, action, 2);
+        return out.isEmpty() ? null : out.get(0).child;
     }
 
     /** Candidate actions collapsed by {@link #canonicalCandidates(List)} in the last search. */
@@ -1171,6 +1256,8 @@ public final class Solver {
         // step line prints.
         long forkStart = System.nanoTime();
         World probeWorld = world.fork();
+        ++diagForks;
+        ++diagForksByKind[kindIndex(action)];
         Solver.profile.fork += System.nanoTime() - forkStart;
         Choice probe = new Choice();
         probe.child = probeWorld;
@@ -1271,6 +1358,7 @@ public final class Solver {
         for (int i = 0; i < combos.size() && out.size() < limit; i++) {
             int[] pick = combos.get(i);
             World w = world.fork();
+            ++diagComboForks;
             Choice choice = new Choice();
             choice.child = w;
             boolean ok = false;
@@ -3734,13 +3822,19 @@ public final class Solver {
                         generated.cause);
             }
             List<Action> list = generated.actions;
+            diagLegalCandidates += list.size();
             // 1.0.5 (B6): opt-in. Signatures are read while the sandbox is installed, so they are
             // consistent with the very list the actions were built from.
             List<Action> out = Solver.canonicalCandidates(list,
                     Limits.symmetricTargets() ? Solver.monsterSignatures() : null);
+            diagAfterCanonical += out.size();
             // 1.0.8 (C2): the per-monster siblings of one card play are collapsed to the targets
             // that can change the turn, before anything forks them.
             out = TargetFocus.apply(out);
+            diagAfterTargetFocus += out.size();
+            for (int i = 0; i < out.size(); i++) {
+                ++diagCandidatesByKind[kindIndex(out.get(i))];
+            }
             // 1.0.6 (C1): this turn's bound only re-orders; the branch set is unchanged.
             // 1.7.2: the generator hands out an unmodifiable view and both steps above return it
             // untouched when they merge nothing, so the in-place sort in TurnPlan.order() used to
@@ -4649,6 +4743,7 @@ public final class Solver {
                 step = i;
                 Action action = entry.path.get(i);
                 World next = cur.fork();
+                ++diagReplayForks;
                 boolean installed = false;
                 try {
                     next.install();
@@ -6164,7 +6259,14 @@ public final class Solver {
                     }
                 }
                 String layerKey = choice.positionKey == null ? choice.digest : choice.positionKey;
-                if ((node2 = this.next.get(StateKey.of(layerKey))) != null && n3 <= node2.score) {
+                node2 = this.next.get(StateKey.of(layerKey));
+                if (node2 != null) {
+                    ++diagSameLayerDup;
+                    if (n3 <= node2.score) {
+                        ++diagSameLayerMerged;
+                    }
+                }
+                if (node2 != null && n3 <= node2.score) {
                     if (!layerKey.equals(choice.digest)) {
                         ++this.mergedByPhase;
                     }
