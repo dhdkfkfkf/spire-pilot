@@ -292,6 +292,8 @@ public final class SolverMod implements PostInitializeSubscriber, PostUpdateSubs
             } else if ("undo-check".equals(mode)) {
                 // 2.0 Step 1a: apply/undo on one working world vs a fork, digest for digest.
                 spirepilot.probe.UndoProbe.run();
+            } else if ("adaptive-slack".equals(mode)) {
+                spirepilot.probe.SlackProbe.run();
             } else if ("cost-frames".equals(mode)) {
                 spirepilot.probe.FrameProbe.run();
             } else if ("two-phase-20k".equals(mode)) {

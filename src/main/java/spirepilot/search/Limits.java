@@ -601,6 +601,25 @@ public final class Limits {
      * and for a kill-vs-flee monster. This is a heuristic, not a proof -- the hard condition is the
      * fixture gates (no seed may lose score).
      */
+    /**
+     * H1 ceiling slack, in HP points. Under 局外:计 the win-only bonus can vary with growth/gold, so
+     * the documented 5 HP buffer stays. Under 局外:不计 (and GrowthCredit off, which adaptiveStop
+     * already requires) that bonus is provably constant, and the buffer only loses pruning -- S325
+     * validated slack 0 on six seeds with 36/36 assertions. {@code search.adaptiveSlackHp} pins the
+     * value for A/B measurement.
+     */
+    public static int adaptiveSlackHp() {
+        String v = read("search.adaptiveSlackHp", "").trim();
+        if (!v.isEmpty()) {
+            try {
+                return Math.max(0, Integer.parseInt(v));
+            } catch (Throwable ignored) {
+                // fall through to the mode default
+            }
+        }
+        return spirepilot.search.GrowthBook.counting() ? 5 : 0;
+    }
+
     public static boolean adaptiveStop() {
         return yes("search.adaptiveStop", true);
     }

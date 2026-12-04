@@ -90,10 +90,12 @@ public final class TwoPhaseProbe {
         Log.info("TWOPHASE " + tag + " cap=" + cap + " match=" + match
                 + " off[win=" + off.result.win + " score=" + off.score
                 + " hp=" + off.result.hpLoss + " turns=" + off.result.predictedTurns
+                + " bestAt=" + off.bestAt
                 + " steps=" + off.result.plan.size() + " nodes=" + off.result.nodes
                 + " forks=" + off.forks + "]"
                 + " on[win=" + on.result.win + " score=" + on.score
                 + " hp=" + on.result.hpLoss + " turns=" + on.result.predictedTurns
+                + " bestAt=" + on.bestAt
                 + " steps=" + on.result.plan.size() + " nodes=" + on.result.nodes
                 + " forks=" + on.forks + " ms=" + on.ms + "]");
         if (!match) {
@@ -119,6 +121,7 @@ public final class TwoPhaseProbe {
         r.ms = elapsedMs;
         r.result = session.result();
         r.score = Solver.lastBestScoreForTest();
+        r.bestAt = Solver.lastBestAtNodeForTest();
         r.forks = forksOf(Solver.candidateDiag());
         Log.info("TWOPHASE profile " + (twoPhase ? "on " : "off") + " " + Solver.profileLine());
         Log.info("TWOPHASE " + (twoPhase ? "on " : "off") + " nodes=" + session.nodes()
@@ -172,6 +175,7 @@ public final class TwoPhaseProbe {
         Solver.Result result;
         int score;
         int forks;
+        int bestAt;
         long ms;
     }
 

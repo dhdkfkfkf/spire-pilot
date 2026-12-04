@@ -618,6 +618,7 @@ public final class Solver {
         rebuildPoisonList.clear();
         promotedSkippedPoisoned = 0;
         equivMerged = 0;
+        planNoticeAt = 0L;
         resetCandidateDiag();
         TurnPlan.reset();
         TargetFocus.reset();
@@ -638,6 +639,21 @@ public final class Solver {
     private static int diagSameLayerDup;
     private static int diagSameLayerMerged;
     private static int diagScoreCalls;
+    /**
+     * The turn-plan notice is diagnostic, but candidates() runs once per expanded node: logging it
+     * every time wrote 19,657 lines (99% of a 20k-node search's log) through Log.write's synchronized
+     * flush. One line per second still shows the plan moving; the panel and the search summary carry
+     * the answer itself.
+     */
+    private static long planNoticeAt;
+    private static boolean planNoticeDue() {
+        long now = System.currentTimeMillis();
+        if (now - planNoticeAt < 1000L) {
+            return false;
+        }
+        planNoticeAt = now;
+        return true;
+    }
     private static int diagAdmitForks;
     private static int diagLateForks;
     private static int diagCaptureCalls;
@@ -4067,7 +4083,7 @@ public final class Solver {
             }
             TurnPlan.annotate(out);
             String planNotice = TurnPlan.takeNotice();
-            if (planNotice != null) {
+            if (planNotice != null && Solver.planNoticeDue()) {
                 Log.info(planNotice);
             }
             return out;
@@ -5513,10 +5529,12 @@ public final class Solver {
         private int adaptivePruned;
         /** Read once per session: the switch must not be a settings lookup per frontier node. */
         private final boolean adaptiveEnabled;
+        /** H1 ceiling slack in HP, read once (Limits.adaptiveSlackHp reads the 局外 setting). */
+        private final int adaptiveSlackHp;
         /** Post-combat heal the fight can give at most; the ceiling adds the part the best lacks. */
         private int adaptiveHealBound;
-        /** H1: growth/gold headroom kept above the ceiling, in HP (default 5 = 10,000 points). */
-        private static final int ADAPTIVE_SLACK_HP = 5;
+        // H1's growth/gold headroom above the ceiling lives in Limits.adaptiveSlackHp(): 5 HP when
+        // 局外:计, 0 when 局外:不计 (the bonus is provably constant there; S325 validated it).
         /** The win-only bonus the ceiling assumes constant; recomputed when the best line changes. */
         private int adaptiveBonus = Integer.MIN_VALUE;
         private Node adaptiveBonusBest;
@@ -5703,6 +5721,7 @@ public final class Solver {
                 // disarms it, and a kill-vs-flee monster is the one per-fight exception.
                 this.adaptiveEnabled = Limits.adaptiveStop()
                         && !GrowthCredit.enabled() && Solver.adaptiveNoRunawayLoot();
+                this.adaptiveSlackHp = Limits.adaptiveSlackHp();
                 this.startHp = Solver.hp();
                 this.startPotionHp = Solver.potionValueLeft();
                 this.startMaxHp = Solver.playerMaxHealth();
@@ -5786,7 +5805,8 @@ public final class Solver {
             }
             int ceiling = Solver.score(node.hpLoss, node.potionHp, true, false, node.layer, 0, 0, 0,
                     node.deathSaves, node.goldDelta, false) + bonus + adaptiveHealSlack()
-                    + ADAPTIVE_SLACK_HP * spirepilot.search.StrategicDeficit.POINTS_PER_HP;
+                    + this.adaptiveSlackHp
+                    * spirepilot.search.StrategicDeficit.POINTS_PER_HP;
             return ceiling <= this.best.score;
         }
 

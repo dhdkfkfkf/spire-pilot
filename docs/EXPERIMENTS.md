@@ -448,3 +448,19 @@ bestAt 提前（8,847 → 5,186），但分数不降才是前提。默认保持 
 
 风险：缓冲是经验值；带 Feed/升级且成长收益超过 5 HP 的极端局面，理论上仍可能被剪。默认开启
 后若收到「这条线更好但没被选中」的报告，优先加大 `ADAPTIVE_SLACK_HP` 或关闭该局开关。
+
+## 19. 2.0：局外不计 下去掉 H1 的 5 HP 缓冲（采纳，S325 复跑 40/0）
+
+1.8-final 为了让 局外计 也装载 H1，无条件给上界加了 5 HP 缓冲；但在 局外不计 +
+GrowthCredit off 时，胜利附加项是常数（`adaptiveEnabled` 已要求 GrowthCredit 关），缓冲只
+减少剪枝。S325 当年的无缓冲配置正是这个模式（36/36）。
+
+现在 `Limits.adaptiveSlackHp()`：局外计 5，局外不计 0；`Session` 构造时读一次；
+`search.adaptiveSlackHp` 可钉值。
+
+A/B（`-Mode adaptive-slack`，局外不计，cap 20000）：
+- F2/9301：同分同线，bestAt 13,885 → 6,102。
+- F3x3/5001：score 9,975,978 → 9,981,976（+5,998），hp 18 → 15。
+
+门禁：S325+S326 **40/0**（S325 六 seed × F2/F4，onScore ≥ offScore；F4/9305 +4）。
+结论：采纳。局外计的默认行为不变（仍 5 HP）。

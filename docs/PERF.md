@@ -481,3 +481,24 @@ action 类、update 纳秒；progressHash 每 4 帧采样一次，不按帧付�
 结论：apply 侧的现实收益约 2–5%，不值得承担等价性风险；每节点成本已经分散到
 fork/apply/readBack/install 四处，没有 20% 级的单点。若还要明显提速，只剩“同样答案用更少节点”
 （搜索质量/pruning）这一杠杆。
+
+## 2.0 Step 3（采纳）：局外不计 下去掉 H1 的 5 HP 缓冲；turn-plan 日志限流
+
+**H1 缓冲**：`Limits.adaptiveSlackHp()` 现在按模式取值——局外计 5 HP（成长/金币使胜利附加项
+可能变化），局外不计 0（`adaptiveStop` 已要求 GrowthCredit 关，附加项可证为常数）。这不是新
+启发式：S325 的无缓冲配置本来就是这个模式，1.8-final 为局外计 加了缓冲后变成了无条件生效。
+`Session` 构造时读一次，`search.adaptiveSlackHp` 可钉值 A/B。
+
+`-Mode adaptive-slack`（局外不计，cap 20000）：
+
+| 夹具 | slack=5 | slack=0 |
+| --- | --- | --- |
+| F2/9301 | score 9,999,951，bestAt 13,885 | 同分同线，bestAt **6,102** |
+| F3x3/5001 | score 9,975,978，hp 18 | score **9,981,976**，hp **15**（+5,998） |
+
+无掉分；F3x3 是“省下的节点被花到更深的分支上，找到更好的线”。门禁 **S325+S326 40/0**
+（六 seed × F2/F4，硬条件 onScore ≥ offScore；F4/9305 +4）。
+
+**日志**：`Solver.candidates()` 每个展开节点都把 `turn plan:` 写进 solver.log——一次 20k 搜索
+19,657 行，占全部 INFO 的 99%，而 `Log.write` 是 synchronized + 每行 flush。现在同一行每秒最多
+一次（`planNoticeDue`），同一次搜索的日志从 19,657 行降到 2 行。这是 I/O 卫生，不改变搜索。
