@@ -609,6 +609,9 @@ public final class Limits {
      * value for A/B measurement.
      */
     public static int adaptiveSlackHp() {
+        if (adaptiveSlackForTest != null) {
+            return Math.max(0, adaptiveSlackForTest.intValue());
+        }
         String v = read("search.adaptiveSlackHp", "").trim();
         if (!v.isEmpty()) {
             try {
@@ -618,6 +621,17 @@ public final class Limits {
             }
         }
         return spirepilot.search.GrowthBook.counting() ? 5 : 0;
+    }
+
+    /**
+     * Test-only pin that SURVIVES {@link #clearOverridesForTest()}: the matrix helpers clear the key
+     * map between cells, which silently dropped a gate's slack pin (observed: S285 still measured
+     * the default 0 while the gate had asked for 5).
+     */
+    private static Integer adaptiveSlackForTest;
+
+    public static synchronized void setAdaptiveSlackHpForTest(Integer hp) {
+        adaptiveSlackForTest = hp;
     }
 
     public static boolean adaptiveStop() {

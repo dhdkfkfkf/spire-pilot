@@ -221,10 +221,14 @@ public final class Probe {
     private static Solver.Result searchCappedDiversity(World root, int capNodes, long deadlineMs,
                                                        boolean outcome) {
         Limits.overrideForTest("search.diversityOutcome", outcome ? "on" : "off");
+        // H2/S328 were measured against the 1.8 base (5 HP slack); keep that base so the comparison
+        // answers "does this switch help?" instead of mixing in the later slack change.
+        Limits.setAdaptiveSlackHpForTest(Integer.valueOf(5));
         try {
             return searchCapped(root, capNodes, deadlineMs);
         } finally {
             Limits.overrideForTest("search.diversityOutcome", null);
+            Limits.setAdaptiveSlackHpForTest(null);
         }
     }
 
@@ -305,10 +309,13 @@ public final class Probe {
     private static Solver.Result searchCappedBeam(World root, int capNodes, long deadlineMs,
                                                   boolean adaptive) {
         Limits.overrideForTest("search.adaptiveBeam", adaptive ? "on" : "off");
+        // H3/S330 base, same reason as searchCappedDiversity above.
+        Limits.setAdaptiveSlackHpForTest(Integer.valueOf(5));
         try {
             return searchCapped(root, capNodes, deadlineMs);
         } finally {
             Limits.overrideForTest("search.adaptiveBeam", null);
+            Limits.setAdaptiveSlackHpForTest(null);
         }
     }
 
@@ -4449,6 +4456,10 @@ public final class Probe {
                         "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
                 long[] seeds = {9301L, 9302L, 9303L};
                 int[] caps = {20000, 40000, 80000};
+                // The goldens below are 局外:不计 values recorded with the 1.8 5 HP slack; pin both
+                // so the control describes the search it was recorded from, not the player's mode.
+                spirepilot.search.GrowthBook.overrideCountingForTest(Boolean.FALSE);
+                Limits.setAdaptiveSlackHpForTest(Integer.valueOf(5));
                 // The 20k control must reproduce round-2 S283 exactly; a drift here would make
                 // the 40k/80k columns incomparable.
                 // 1.7.2: seed 9303's best node is 8847, not 8848 -- S283 ran while search.turnPlan
@@ -4507,6 +4518,8 @@ public final class Probe {
                 } finally {
                     Solver.setRngKeyForTest(false);
                     Limits.clearOverridesForTest();
+                    Limits.setAdaptiveSlackHpForTest(null);
+                    spirepilot.search.GrowthBook.overrideCountingForTest(null);
                     try { World.forceRestore(); } catch (Throwable t) { }
                 }
             }
@@ -4820,6 +4833,9 @@ public final class Probe {
                         "Defend_R", "Defend_R", "Defend_R"};
                 String[] monsters = {"com.megacrit.cardcrawl.monsters.exordium.LouseNormal"};
                 long[] seeds = {9301L, 9302L, 9303L};
+                // The goldens below are 局外:不计 values recorded with the 1.8 5 HP slack; pin both.
+                spirepilot.search.GrowthBook.overrideCountingForTest(Boolean.FALSE);
+                Limits.setAdaptiveSlackHpForTest(Integer.valueOf(5));
                 // 1.9 re-baseline: the 1.7.2 rows no longer describe this search. S290's own two
                 // arms now reproduce S289's rows exactly in-process (verified seed by seed), and
                 // the values are stable once Synthetic isolates the fixture (selection screens,
@@ -4879,7 +4895,9 @@ public final class Probe {
                     Probe.check(false, "S290 ran without throwing", String.valueOf(t));
                 } finally {
                     Limits.overrideForTest("search.provenStop", null);
+                    Limits.setAdaptiveSlackHpForTest(null);
                     Solver.setProvenStopForTest(true);
+                    spirepilot.search.GrowthBook.overrideCountingForTest(null);
                     try { World.forceRestore(); } catch (Throwable t) { }
                 }
             }
@@ -4903,6 +4921,9 @@ public final class Probe {
                 String[] f2monsters = {"com.megacrit.cardcrawl.monsters.exordium.Cultist",
                         "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
                 long[] seeds = {9301L, 9302L, 9303L};
+                // These control values are 局外:不计 values recorded with the 1.8 5 HP slack.
+                spirepilot.search.GrowthBook.overrideCountingForTest(Boolean.FALSE);
+                Limits.setAdaptiveSlackHpForTest(Integer.valueOf(5));
                 // 1.9 re-baseline: the 1.7.2 controls no longer describe this search (the same
                 // drift as S285's). These are S285's reproducible 20k values for the same fixture
                 // and cap, verified with the fixture-state resets in Synthetic (selection screens,
@@ -5046,7 +5067,9 @@ public final class Probe {
                     Probe.check(false, "S291 ran without throwing", String.valueOf(t));
                 } finally {
                     Limits.overrideForTest("search.keyExtras", null);
+                    Limits.setAdaptiveSlackHpForTest(null);
                     Digest.setKeyExtras(false);
+                    spirepilot.search.GrowthBook.overrideCountingForTest(null);
                     try { if (a != null) a.uninstall(); } catch (Throwable t) { }
                     try { if (b != null) b.uninstall(); } catch (Throwable t) { }
                     try { World.forceRestore(); } catch (Throwable t) { }
@@ -18219,6 +18242,10 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                 new Runnable(){
             @Override
             public void run() {
+                // The two solved lines differ by their growth-credited net under 局外计; the line
+                // outcomes were recorded before the slack change, so pin its 1.8 value too.
+                spirepilot.search.GrowthBook.overrideCountingForTest(Boolean.TRUE);
+                Limits.setAdaptiveSlackHpForTest(Integer.valueOf(5));
                 try {
                     int growthPaid = spirepilot.search.Solver.netHpLossForTest(12, 3, 0, 0);
                     int healPaid = spirepilot.search.Solver.netHpLossForTest(12, 0, 6, 0);
@@ -18341,6 +18368,8 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                 } catch (Throwable t) {
                     Probe.check(false, "S233 ran without throwing", String.valueOf(t));
                 } finally {
+                    Limits.setAdaptiveSlackHpForTest(null);
+                    spirepilot.search.GrowthBook.overrideCountingForTest(null);
                     if (World.anyInstalled()) {
                         World.forceRestore();
                     }
@@ -18738,6 +18767,8 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
         Probe.core("S241 a fight that really loses HP never reads as 无伤 (B175)", new Runnable(){
             @Override
             public void run() {
+                // The 45 HP credit below is a 局外计 number; pin it instead of reading the player's.
+                spirepilot.search.GrowthBook.overrideCountingForTest(Boolean.TRUE);
                 String credited = spirepilot.Gameplay.hpPreviewTextForTest(0, 3);
                 String clean = spirepilot.Gameplay.hpPreviewTextForTest(0, 0);
                 String healed = spirepilot.Gameplay.hpPreviewTextForTest(2, 3);
@@ -18767,6 +18798,7 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                             "credit=" + credit);
                 } finally {
                     spirepilot.search.GrowthBook.overrideForTest(null);
+                    spirepilot.search.GrowthBook.overrideCountingForTest(null);
                 }
             }
         });
