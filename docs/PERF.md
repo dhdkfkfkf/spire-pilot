@@ -376,3 +376,16 @@ top 字段：`P.hand`/`P.discard`（每步）、`P.energy`（79/84）、`P.block
 加能量/格挡/GAM/RNG）。这支持“两阶段展开”原型：先在父 world 上 `apply → 读 digest/score →
 undo`（零 fork），beam 只对**保留的子节点** fork；预期 fork 数从候选总数（20k）降到每层 beam
 保留数之和（估 1–3k），同时 journal 只需记录这十几项变化。下一步做该原型与差分门禁，不先做对象池。
+
+## 2.0 Step 1a（2026-12-04）：apply/undo 与 fork 逐位一致
+
+`-Mode undo-check`：父 world 只 fork 一次；对每个候选 `install → 快照 → Legal.apply →
+pumpUntilSelection → trimPresentation → 读 digest → undo → 读 digest`，再与 `Solver` 真正记录的
+`Choice.digest` 对拍。
+
+结果：F2 **21/21**、F3x3 **42/42**、力量夹具 **34/34**。两处最初的 `Sever Soul` 差异是探针少做了
+`pumpUntilSelection` 与 `trimPresentation`（`DeathSettle` 会清掉死亡怪的 power）；补齐后一致。
+快照目前是**全字段**的（比将来的 delta journal 慢，只用于验证可逆性）；这说明写集可以被精确回滚。
+
+下一步：两阶段展开——评分阶段在同一 working world 上 apply/undo，beam 只对**保留的子节点**
+fork；需要把“层末 beam 选择”和“保留子节点的 world 物化”拆开。

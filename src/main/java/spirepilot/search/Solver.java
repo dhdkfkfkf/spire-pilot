@@ -707,6 +707,12 @@ public final class Solver {
         return out.isEmpty() ? null : out.get(0).child;
     }
 
+    /** Step 1a hook: the digest the search itself records for that child (read before uninstall). */
+    public static String expandDigestForTest(World parent, Action action) {
+        java.util.List<Choice> out = Solver.expand(parent, action, 2);
+        return out.isEmpty() ? null : out.get(0).digest;
+    }
+
     /** Candidate actions collapsed by {@link #canonicalCandidates(List)} in the last search. */
     private static int equivMerged;
 

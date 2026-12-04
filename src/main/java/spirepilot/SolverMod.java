@@ -289,6 +289,9 @@ public final class SolverMod implements PostInitializeSubscriber, PostUpdateSubs
             } else if ("write-fields".equals(mode)) {
                 // 2.0 Step 0: per-transition write-set sample (what a journal would have to record).
                 spirepilot.probe.CandidateProbe.writeFields();
+            } else if ("undo-check".equals(mode)) {
+                // 2.0 Step 1a: apply/undo on one working world vs a fork, digest for digest.
+                spirepilot.probe.UndoProbe.run();
             } else if ("longrun".equals(mode)) {
                 spirepilot.probe.LongRun.run(180000L, 10000L, true);
             } else if ("rollout".equals(mode)) {
