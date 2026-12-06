@@ -9045,22 +9045,35 @@ public final class Probe {
                     Synthetic.build(spec, new Synthetic.SyntheticStep());
                     Gameplay.reset();
 
-                    Solver.Result weak = Solver.resultWithEndHpForTest(false, "time", 3, 3);
+                    Solver.Result weak = Solver.resultWithTurnHpsForTest(false, "time",
+                            new int[]{60, 30, 3}, 80);
                     Gameplay.installPlanForTest(weak, 0);
                     String weakHp = Gameplay.briefHpText();
                     int weakLoss = Gameplay.briefHpLoss();
                     Log.info("  S343 survival: [" + weakHp + "] loss=" + weakLoss);
-                    Probe.check(weakHp.indexOf("→") < 0 && weakHp.indexOf("未算到胜线") >= 0,
-                            "S343 a survival line does not show a terminal HP", weakHp);
-                    Probe.check(weakLoss == -1,
-                            "S343 a survival line has no honest loss number", String.valueOf(weakLoss));
+                    Probe.check(weakHp.indexOf("→ 60") >= 0 && weakHp.indexOf("→ 3") < 0,
+                            "S343 a survival line shows THIS turn's end, not the terminal HP",
+                            weakHp);
+                    Probe.check(weakLoss == 20,
+                            "S343 the survival line's number is the current turn",
+                            String.valueOf(weakLoss));
 
-                    Solver.Result win = Solver.resultWithEndHpForTest(true, "time", 3, 60);
+                    // A finished route has no turn left to predict: the number alone, no prose.
+                    Gameplay.exhaustPlanForTest();
+                    String doneHp = Gameplay.briefHpText();
+                    int doneLoss = Gameplay.briefHpLoss();
+                    Log.info("  S343 finished: [" + doneHp + "] loss=" + doneLoss);
+                    Probe.check("HP 80".equals(doneHp) && doneLoss == 0,
+                            "S343 a finished survival line shows the HP alone",
+                            doneHp + " loss=" + doneLoss);
+
+                    Solver.Result win = Solver.resultWithTurnHpsForTest(true, "time",
+                            new int[]{44}, 80);
                     Gameplay.installPlanForTest(win, 0);
                     String winHp = Gameplay.briefHpText();
                     int winLoss = Gameplay.briefHpLoss();
                     Log.info("  S343 win: [" + winHp + "] loss=" + winLoss);
-                    Probe.check(winHp.indexOf("→") >= 0 && winHp.indexOf("60") >= 0,
+                    Probe.check(winHp.indexOf("→") >= 0 && winHp.indexOf("44") >= 0,
                             "S343 a winning line still shows HP now -> end", winHp);
                     Probe.check(winLoss >= 0, "S343 a winning line keeps its loss", String.valueOf(winLoss));
                 } catch (Throwable t) {

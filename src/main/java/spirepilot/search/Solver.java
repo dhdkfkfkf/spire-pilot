@@ -3675,6 +3675,28 @@ public final class Solver {
         return r;
     }
 
+    /**
+     * S343: a hand-built line with one row per turn, each ending at {@code turnEndHp[t]}. Two steps
+     * per turn (a card, then End Turn) so the turn boundary is real: the collapsed 极简 row must
+     * report the CURRENT turn's loss, not the line's terminal HP.
+     */
+    public static Result resultWithTurnHpsForTest(boolean win, String reason, int[] turnEndHp,
+                                                  int startHp) {
+        ArrayList<Step> plan = new ArrayList<Step>();
+        for (int t = 0; t < turnEndHp.length; ++t) {
+            for (int k = 0; k < 2; ++k) {
+                Action a = k == 1 ? Action.endTurn() : Action.card(0, -1, 0, "test");
+                plan.add(new Step(a, "test", t + 1, turnEndHp[t], 0, 3, new int[0], new int[0],
+                        new String[0]));
+            }
+        }
+        Result r = new Result(plan, win, 5, 0, 0, 0, 0L, reason, 0, 0,
+                new ArrayList<String>(), false, 0, 0, 0, 0, 0, false);
+        r.startHp = startHp;
+        r.planVerified = true;
+        return r;
+    }
+
     private static int monsterCount() {
         try {
             return AbstractDungeon.getMonsters() == null ? 0 : AbstractDungeon.getMonsters().monsters.size();

@@ -1076,12 +1076,19 @@ public final class Gameplay {
         int hpNow = currentHealthOrMinusOne();
         if (plan != null) {
             if (!plan.win && !plan.escaped) {
-                // Player report 2026-12-06: 极简 printed "HP 71 → 3" for a fight that ended up
-                // costing far less. A non-win result is the LONGEST SURVIVAL line: its last step is
-                // wherever the search ran out (usually at death), not an outcome the player will
-                // reach -- the board is re-solved before that. Printing the death HP as an expected
-                // end read as a promised loss, so say what the line actually is instead.
-                return hpNow < 0 ? "未算到胜线" : "HP " + hpNow + " · 未算到胜线";
+                // Player report 2026-12-06: the collapsed 极简 tab is a numeric readout, so the
+                // survival line must keep the original shape ("HP 71 → 62"), not turn into prose.
+                // Its terminal HP is still wrong (the search stops at death); the honest span is
+                // the CURRENT turn, which is the only part the plan can promise before the board
+                // is re-solved.
+                int end = currentTurnEndHp();
+                if (hpNow < 0) {
+                    return end < 0 ? "" : "HP " + end;
+                }
+                if (end < 0) {
+                    return "HP " + hpNow;
+                }
+                return hpNow == end ? "HP " + hpNow + "（无伤）" : "HP " + hpNow + " → " + end;
             }
             // The plan's own last number, not "live HP minus the plan's loss": the two agree on a
             // board that has not drifted, and using the plan's end keeps the line honest if the
@@ -1107,8 +1114,13 @@ public final class Gameplay {
     public static int briefHpLoss() {
         if (plan != null) {
             if (!plan.win && !plan.escaped) {
-                // Same reason as briefHpText(): a survival line has no honest end HP to paint red.
-                return -1;
+                // A survival line has no honest END HP to paint red; the current turn is real.
+                int end = currentTurnEndHp();
+                int hpNow = currentHealthOrMinusOne();
+                if (end < 0 || hpNow < 0) {
+                    return 0;
+                }
+                return Math.max(0, hpNow - end);
             }
             int end = planEndHp();
             int hpNow = currentHealthOrMinusOne();
@@ -1118,6 +1130,42 @@ public final class Gameplay {
             return Math.max(0, plan.hpLoss);
         }
         return previewActive() && previewHpLoss >= 0 ? previewHpLoss : -1;
+    }
+
+    /**
+     * The HP at the END of the current turn of the plan: from the cursor to that turn's end-turn
+     * step (whose HP already includes the enemy turn). -1 when the plan is finished or has no
+     * readable numbers.
+     *
+     * <p>For a non-winning line this is the only span the plan can honestly promise -- the rest of
+     * a survival line is where the search stopped, not an outcome.
+     */
+    private static int currentTurnEndHp() {
+        if (!Gameplay.hasPlan()) {
+            return -1;
+        }
+        List<Solver.Step> steps = plan.plan;
+        if (steps == null || steps.isEmpty()) {
+            return -1;
+        }
+        int from = Math.max(0, Math.min(step, steps.size() - 1));
+        Solver.Step first = steps.get(from);
+        if (first == null) {
+            return -1;
+        }
+        int turn = first.turn;
+        int end = -1;
+        for (int i = from; i < steps.size(); ++i) {
+            Solver.Step s = steps.get(i);
+            if (s == null || s.turn != turn) {
+                break;
+            }
+            end = s.hp;
+            if (s.action != null && s.action.isEndTurn()) {
+                break;
+            }
+        }
+        return end;
     }
 
     /** HP the held plan's last step leaves the player at, or -1 when there is no such number. */
