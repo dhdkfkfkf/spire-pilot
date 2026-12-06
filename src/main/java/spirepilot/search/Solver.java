@@ -5439,6 +5439,10 @@ public final class Solver {
         private int nodeIndex;
         private int actionIndex;
         private List<Action> currentActs;
+        /** S341: how many times a node's own action list was generated (a mid-node skip must not reuse one). */
+        private int candidateRuns;
+        /** S341: one-shot scripted mid-node H1 skip, so the transition is testable without waiting for a win. */
+        private boolean armedMidNodeSkip;
         /** Diagnostic for a candidate scan that failed before producing a complete action set. */
         private String actionGenerationFailure = "";
         private int layer;
@@ -5783,6 +5787,20 @@ public final class Solver {
         }
 
         /**
+         * S341: the same branch as {@link #adaptiveSkip}, but armed by a gate instead of the
+         * ceiling. It only fires while a node is HALF expanded (an action list is cached and at
+         * least one action already ran), which is the state real H1 reaches when the best line
+         * improves between two actions of one node.
+         */
+        private boolean scriptedMidNodeSkip() {
+            if (!this.armedMidNodeSkip || this.currentActs == null || this.actionIndex <= 0) {
+                return false;
+            }
+            this.armedMidNodeSkip = false;
+            return true;
+        }
+
+        /**
          * H1: can this frontier node be skipped?
          *
          * <p>Only a node that has not won yet, on a session that already holds a win, can be
@@ -6091,6 +6109,45 @@ public final class Solver {
             return this.deepestActions;
         }
 
+        /** S341: run exactly one sliced-loop step, so a gate can force a state transition. */
+        public void microStepForTest() {
+            Driver.begin();
+            try {
+                this.microStep();
+            } finally {
+                Driver.end();
+            }
+        }
+
+        /** S341: candidate lists generated so far. */
+        public int candidateRunsForTest() {
+            return this.candidateRuns;
+        }
+
+        /** S341: the layer the frontier is on (0 = the root's own layer). */
+        public int layerForTest() {
+            return this.layer;
+        }
+
+        /** S341: how many sibling nodes the current layer holds. */
+        public int frontierSizeForTest() {
+            return this.frontier.size();
+        }
+
+        /** S341: is there a cached action list for the node being expanded right now? */
+        public boolean hasActionsForTest() {
+            return this.currentActs != null;
+        }
+
+        /**
+         * S341: arm a one-shot mid-node H1 skip. The next step that runs while an action list is
+         * cached takes the "ceiling cannot beat the best win" branch even though no win exists --
+         * the state transition H1 makes, without depending on which board finds a win first.
+         */
+        public void armMidNodeSkipForTest() {
+            this.armedMidNodeSkip = true;
+        }
+
         /*
          * WARNING - Removed try catching itself - possible behaviour change.
          */
@@ -6359,10 +6416,18 @@ public final class Solver {
             Node node = this.frontier.get(this.nodeIndex);
             // H1 (ROADMAP-1.8): a node whose ceiling cannot beat a win already in hand adds
             // nothing. Its world is released so the beam does not hold it either.
-            if (this.adaptiveSkip(node)) {
+            if (this.adaptiveSkip(node) || this.scriptedMidNodeSkip()) {
                 ++this.adaptivePruned;
                 node.world = null;
                 ++this.nodeIndex;
+                // H1 can fire MID-node (the ceiling is compared against this.best, which improves
+                // while the layer runs). The cached action list belongs to the skipped node; if it
+                // survived, the next node would replay it against a different board -- first the
+                // "is not in hand" / "can no longer be split" ReplayExceptions, then, for any step
+                // that happens to be legal there, children computed from the WRONG state. Every
+                // other node-advance path clears all three.
+                this.actionIndex = 0;
+                this.currentActs = null;
                 return;
             }
             // 1.0.8 (C3): a board that already stands horizonTurns past the root is a leaf. Its score
@@ -6413,6 +6478,7 @@ public final class Solver {
                 long candStart = System.nanoTime();
                 try {
                     this.currentActs = Solver.candidates(node.world);
+                    ++this.candidateRuns;
                 } catch (IllegalStateException failure) {
                     // A partial legal-action list is not a valid search frontier. Stop this session
                     // explicitly instead of treating the node as terminal or crashing the game loop.

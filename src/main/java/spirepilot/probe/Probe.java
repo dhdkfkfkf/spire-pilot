@@ -8884,6 +8884,68 @@ public final class Probe {
             }
         });
 
+        Probe.core("S341 H1 mid-node skip: the next node enumerates its own actions",
+                new Runnable(){
+            @Override
+            public void run() {
+                // 1.9.2 user report: 杏/沐 "is not in hand" during expansion, three times in 3 ms.
+                // H1 compares each node's ceiling against this.best, which improves while the layer
+                // runs, so it can prune a node HALF expanded. That branch advanced nodeIndex without
+                // clearing currentActs/actionIndex, and the next sibling then replayed the skipped
+                // node's remaining actions against its own board. This gate forces exactly that
+                // transition (the scripted skip) and asserts the next node generates a fresh list.
+                try {
+                    Limits.overrideForTest("search.adaptiveStop", "off");
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9411L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Defend_R",
+                            "Bash"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+                    World root = World.captureLive();
+                    Solver.Session session = new Solver.Session(root, 24, 12,
+                            Long.MAX_VALUE / 8L, 400, 0);
+                    int guard = 0;
+                    while (session.layerForTest() < 1 && !session.finished() && guard++ < 20000) {
+                        session.microStepForTest();
+                    }
+                    boolean siblingLayer = session.layerForTest() >= 1
+                            && session.frontierSizeForTest() >= 2;
+                    Probe.check(siblingLayer, "S341 a sibling layer exists",
+                            "layer=" + session.layerForTest()
+                                    + " frontier=" + session.frontierSizeForTest());
+                    // Leave the first sibling that HAS actions half expanded (one action ran).
+                    boolean found = false;
+                    for (int i = 0; i < session.frontierSizeForTest() && !found; i++) {
+                        session.microStepForTest();
+                        found = session.hasActionsForTest();
+                    }
+                    Probe.check(found, "S341 a sibling is half expanded", "");
+                    int runs = session.candidateRunsForTest();
+                    session.armMidNodeSkipForTest();
+                    session.microStepForTest();   // the H1 branch, mid-node
+                    session.microStepForTest();   // the next sibling
+                    Log.info("  S341 layer=" + session.layerForTest() + " frontier="
+                            + session.frontierSizeForTest() + " runs=" + runs + "->"
+                            + session.candidateRunsForTest());
+                    Probe.check(session.candidateRunsForTest() > runs,
+                            "S341 after a mid-node skip the next node generates its own actions",
+                            "runs=" + runs + "->" + session.candidateRunsForTest());
+                    Probe.check(Solver.expandFailures().isEmpty(),
+                            "S341 no expansion failure (no stale action replayed)",
+                            Solver.expandFailures());
+                } catch (Throwable t) {
+                    Probe.check(false, "S341 ran without throwing", String.valueOf(t));
+                } finally {
+                    Limits.clearOverridesForTest();
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
         Probe.core("S100 m16202-4: the panel shows card and potion NAMES, not engine ids",
                 new Runnable(){
             @Override
