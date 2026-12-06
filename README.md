@@ -86,6 +86,32 @@ fight. The solver also refuses to expand a branch it cannot replay faithfully an
 bottom of the panel instead of guessing, so an unsupported interaction shows up as "未展开" rather than
 as a wrong optimal line.
 
+### Mod 作者须知：沙盒期间不要写局外状态
+
+Spire Pilot 搜索时会把战斗装进一份隔离副本，但它仍然在**同一个进程**里运行各个 Mod 的引擎钩子。
+任何会写局外状态（存档、货币、跨局收藏、全局卡池）的 postfix，都必须在
+`spirepilot.mirror.World.anyInstalled()` 为真时 no-op——否则一次模拟胜利/结算就可能改写真实存档。
+
+无需编译依赖，反射一次并缓存即可：
+
+```java
+private static java.lang.reflect.Method pilotBusy;
+private static boolean inPilotSandbox() {
+    try {
+        if (pilotBusy == null) {
+            pilotBusy = Class.forName("spirepilot.mirror.World").getMethod("anyInstalled");
+        }
+        return Boolean.TRUE.equals(pilotBusy.invoke(null));
+    } catch (Throwable ignored) {
+        return false; // pilot 不在，永远不是沙盒
+    }
+}
+```
+
+花园（spire-garden）的 `garden.compat.PilotCompat` 是现成参考，它的 `docs/PILOT-COMPAT.md`
+列出了需要守卫的钩子。战斗内的行为（抽牌、伤害、回合结束特性）**不要**守卫——沙盒里的战斗
+必须和实机一致。
+
 ---
 
 ## How it works

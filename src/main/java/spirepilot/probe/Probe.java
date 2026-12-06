@@ -8946,6 +8946,88 @@ public final class Probe {
             }
         });
 
+        Probe.core("S342 garden's out-of-run hooks are inert inside a pilot sandbox",
+                new Runnable(){
+            @Override
+            public void run() {
+                // Contract (spire-garden/docs/PILOT-COMPAT.md): any postfix that writes
+                // out-of-run state must no-op while spirepilot.mirror.World.anyInstalled().
+                // Garden's guard calls garden.compat.PilotCompat.inPilotSandbox(); this gate checks
+                // the handshake end to end and that settle() writes nothing into the live run.
+                Class<?> compat;
+                Class<?> runManager;
+                try {
+                    compat = Class.forName("garden.compat.PilotCompat");
+                    runManager = Class.forName("garden.run.RunManager");
+                } catch (Throwable absent) {
+                    Log.info("  S342 garden not installed; skipped");
+                    Probe.check(true, "S342 skipped (garden not installed)", "");
+                    return;
+                }
+                try {
+                    java.lang.reflect.Method inSandbox = compat.getMethod("inPilotSandbox");
+                    java.lang.reflect.Method settle = runManager.getMethod("settle");
+                    Object state = runManager.getField("STATE").get(null);
+                    Field seedBag = state.getClass().getField("seedBag");
+                    Field settled = state.getClass().getField("settled");
+
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9421L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Defend_R",
+                            "Bash"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+
+                    boolean outside = ((Boolean) inSandbox.invoke(null)).booleanValue();
+                    Object liveStrike =
+                            com.megacrit.cardcrawl.helpers.CardLibrary.cards.get("Strike_R");
+                    World root = World.captureLive();
+                    boolean inside;
+                    boolean settledBefore;
+                    boolean settledAfter;
+                    int bagBefore;
+                    int bagAfter;
+                    root.install();
+                    try {
+                        inside = ((Boolean) inSandbox.invoke(null)).booleanValue();
+                        settledBefore = settled.getBoolean(state);
+                        bagBefore = ((java.util.List<?>) seedBag.get(state)).size();
+                        if (!settledBefore) {
+                            settle.invoke(null);
+                        }
+                        settledAfter = settled.getBoolean(state);
+                        bagAfter = ((java.util.List<?>) seedBag.get(state)).size();
+                    } finally {
+                        root.uninstall();
+                    }
+                    boolean outsideAgain = ((Boolean) inSandbox.invoke(null)).booleanValue();
+                    Object strikeAfter =
+                            com.megacrit.cardcrawl.helpers.CardLibrary.cards.get("Strike_R");
+                    Log.info("  S342 garden: outside=" + outside + " inside=" + inside
+                            + " outsideAgain=" + outsideAgain + " settled=" + settledBefore
+                            + "->" + settledAfter + " bag=" + bagBefore + "->" + bagAfter
+                            + " cardLibrarySame=" + (liveStrike == strikeAfter));
+                    Probe.check(!outside && inside && !outsideAgain,
+                            "S342 PilotCompat sees exactly the sandbox window",
+                            "outside=" + outside + " inside=" + inside + " again=" + outsideAgain);
+                    Probe.check(!settledBefore
+                                    || (settledBefore == settledAfter && bagBefore == bagAfter),
+                            "S342 settle() is inert inside the sandbox",
+                            "settled=" + settledBefore + "->" + settledAfter
+                                    + " bag=" + bagBefore + "->" + bagAfter);
+                    Probe.check(liveStrike == strikeAfter,
+                            "S342 the live CardLibrary entry is not replaced", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S342 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
         Probe.core("S100 m16202-4: the panel shows card and potion NAMES, not engine ids",
                 new Runnable(){
             @Override
