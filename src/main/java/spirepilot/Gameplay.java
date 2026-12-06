@@ -1075,6 +1075,14 @@ public final class Gameplay {
     public static String briefHpText() {
         int hpNow = currentHealthOrMinusOne();
         if (plan != null) {
+            if (!plan.win && !plan.escaped) {
+                // Player report 2026-12-06: 极简 printed "HP 71 → 3" for a fight that ended up
+                // costing far less. A non-win result is the LONGEST SURVIVAL line: its last step is
+                // wherever the search ran out (usually at death), not an outcome the player will
+                // reach -- the board is re-solved before that. Printing the death HP as an expected
+                // end read as a promised loss, so say what the line actually is instead.
+                return hpNow < 0 ? "未算到胜线" : "HP " + hpNow + " · 未算到胜线";
+            }
             // The plan's own last number, not "live HP minus the plan's loss": the two agree on a
             // board that has not drifted, and using the plan's end keeps the line honest if the
             // player already paid part of the cost by hand (a self-damage card executed mid-plan).
@@ -1098,6 +1106,10 @@ public final class Gameplay {
     /** Raw HP loss behind {@link #briefHpText()}: -1 unknown, 0 no damage, else the loss. */
     public static int briefHpLoss() {
         if (plan != null) {
+            if (!plan.win && !plan.escaped) {
+                // Same reason as briefHpText(): a survival line has no honest end HP to paint red.
+                return -1;
+            }
             int end = planEndHp();
             int hpNow = currentHealthOrMinusOne();
             if (hpNow >= 0 && end >= 0) {
@@ -5550,6 +5562,16 @@ public final class Gameplay {
                 status = "\u6df1\u5ea6\u641c\u7d22\u8fdb\u884c\u4e2d\uff1a\u5148\u70b9\u300c\u8ba1\u7b97\u300d\u505c\u6b62\u5b83";
                 return;
             }
+            // Player report 2026-12-06: "出了结果，一点自动又重复计算". A result is on screen but
+            // every step of it is used up -- pressing 自动 used to silently throw that result away
+            // and start a fresh search. 半自动 must not do the player's thinking for them (B55:
+            // 计算完就冻结; the player's 计算 is what starts a new route). 全自动 keeps its documented
+            // "路线走完会接着算" promise, so only 半自动 refuses here.
+            if (plan != null && !Gameplay.fullAuto()) {
+                status = "\u8def\u7ebf\u5df2\u8d70\u5b8c\uff08\u4e0d\u4ee3\u8868\u6253\u4e0d\u8fc7\uff09\uff1b\u70b9\u300c\u8ba1\u7b97\u300d\u53ef\u4ee5\u518d\u7b97\u4e00\u6761";
+                Log.info("autopilot: the 自动 press will not silently re-solve an exhausted plan");
+                return;
+            }
             // B51 (m15336-2): 自动出牌 IS 计算 + 自动执行. The old path called the blocking solveLive()
             // with its own budget ladder, which is exactly why "先计算再自动" behaved differently.
             autoplayReason = "自动出牌";
@@ -5647,6 +5669,16 @@ public final class Gameplay {
         planBuiltAt = -1L;
         step = 0;
         stepTarget = 0;
+        pending = null;
+        Gameplay.clearPendingChoice();
+    }
+
+    /**
+     * Harness hook (S344): the plan is still on screen but every step has been used up -- the state
+     * a finished route leaves behind. {@link #hasPlan()} is false here while {@code plan != null}.
+     */
+    public static void exhaustPlanForTest() {
+        step = plan == null || plan.plan == null ? 0 : plan.plan.size();
         pending = null;
         Gameplay.clearPendingChoice();
     }
@@ -5811,6 +5843,11 @@ public final class Gameplay {
     /** Probe hook (S268): the note the panel's stop row is built from. */
     public static String stopNoteForTest() {
         return stopNote;
+    }
+
+    /** Probe hook (S344): the status line the panel would print right now. */
+    public static String statusForTest() {
+        return status;
     }
 
     /** Probe hook (S271): put a measured risk on the panel without a live end turn. */

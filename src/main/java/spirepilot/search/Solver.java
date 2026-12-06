@@ -3657,6 +3657,24 @@ public final class Solver {
         return r;
     }
 
+    /**
+     * S343: a hand-built line whose last step ends at {@code endHp}. A survival line's terminal HP
+     * is where the search ran out (usually at death), which is exactly the number the 极简 tab must
+     * not print as an expected outcome.
+     */
+    public static Result resultWithEndHpForTest(boolean win, String reason, int steps, int endHp) {
+        ArrayList<Step> plan = new ArrayList<Step>();
+        for (int i = 0; i < Math.max(0, steps); ++i) {
+            // A real action, not null: installPlanForTest() builds the route strip from these steps.
+            plan.add(new Step(Action.endTurn(), "test", 1 + i, endHp, 0, 3, new int[0], new int[0],
+                    new String[0]));
+        }
+        Result r = new Result(plan, win, 5, 0, 0, 0, 0L, reason, 0, 0,
+                new ArrayList<String>(), false, 0, 0, 0, 0, 0, false);
+        r.planVerified = true;
+        return r;
+    }
+
     private static int monsterCount() {
         try {
             return AbstractDungeon.getMonsters() == null ? 0 : AbstractDungeon.getMonsters().monsters.size();

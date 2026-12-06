@@ -9028,6 +9028,101 @@ public final class Probe {
             }
         });
 
+        Probe.core("S343 极简: a survival line never prints its death HP as an outcome",
+                new Runnable(){
+            @Override
+            public void run() {
+                // Player report 2026-12-06: 极简 showed "HP 71 → 3" for a fight that really cost
+                // far less. A non-win result is the longest SURVIVAL line -- its last step is where
+                // the search ran out, not where the player is heading (the board is re-solved).
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9431L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Defend_R"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Gameplay.reset();
+
+                    Solver.Result weak = Solver.resultWithEndHpForTest(false, "time", 3, 3);
+                    Gameplay.installPlanForTest(weak, 0);
+                    String weakHp = Gameplay.briefHpText();
+                    int weakLoss = Gameplay.briefHpLoss();
+                    Log.info("  S343 survival: [" + weakHp + "] loss=" + weakLoss);
+                    Probe.check(weakHp.indexOf("→") < 0 && weakHp.indexOf("未算到胜线") >= 0,
+                            "S343 a survival line does not show a terminal HP", weakHp);
+                    Probe.check(weakLoss == -1,
+                            "S343 a survival line has no honest loss number", String.valueOf(weakLoss));
+
+                    Solver.Result win = Solver.resultWithEndHpForTest(true, "time", 3, 60);
+                    Gameplay.installPlanForTest(win, 0);
+                    String winHp = Gameplay.briefHpText();
+                    int winLoss = Gameplay.briefHpLoss();
+                    Log.info("  S343 win: [" + winHp + "] loss=" + winLoss);
+                    Probe.check(winHp.indexOf("→") >= 0 && winHp.indexOf("60") >= 0,
+                            "S343 a winning line still shows HP now -> end", winHp);
+                    Probe.check(winLoss >= 0, "S343 a winning line keeps its loss", String.valueOf(winLoss));
+                } catch (Throwable t) {
+                    Probe.check(false, "S343 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { Gameplay.reset(); } catch (Throwable ignored) { }
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
+        Probe.core("S344 自动 on a finished result does not silently start a new search",
+                new Runnable(){
+            @Override
+            public void run() {
+                // Player report 2026-12-06: "出了结果，一点自动又重复计算". 半自动 must not throw the
+                // shown result away and solve again (B55: the player's 计算 starts a new route);
+                // 全自动 keeps its documented "路线走完会接着算" promise.
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9432L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Defend_R"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Gameplay.reset();
+                    Gameplay.setAutoModeForTest(Gameplay.MODE_HALF);
+                    Solver.Result line = Solver.resultWithEndHpForTest(false, "time", 3, 30);
+                    Gameplay.installPlanForTest(line, 0);
+                    Gameplay.exhaustPlanForTest();
+                    boolean exhausted = !Gameplay.hasPlan() && Gameplay.currentPlan() == line;
+                    // The hook leaves autopilot on; first press turns it off, second is the report.
+                    Gameplay.toggleAutopilot();
+                    boolean off = !Gameplay.autopilot();
+                    Gameplay.toggleAutopilot();
+                    String status = Gameplay.statusForTest();
+                    Log.info("  S344 exhausted=" + exhausted + " off=" + off
+                            + " searching=" + Gameplay.quickSearching()
+                            + " armed=" + Gameplay.autoplayArmed()
+                            + " queued=" + Gameplay.solveQueuedForTest()
+                            + " status=[" + status + "]");
+                    Probe.check(exhausted, "S344 the plan is finished but still on screen", "");
+                    Probe.check(off, "S344 the first press stops the autopilot", "");
+                    // solveQueued/autoplayArmed are the two things startQuickSolve() sets FIRST; a
+                    // board that is still settling would otherwise look like "no search started".
+                    Probe.check(!Gameplay.quickSearching() && !Gameplay.autopilot()
+                                    && !Gameplay.autoplayArmed() && !Gameplay.solveQueuedForTest(),
+                            "S344 the second press does not start (or arm) a search", "");
+                    Probe.check(Gameplay.currentPlan() == line,
+                            "S344 the shown result is not thrown away", "");
+                    Probe.check(status.indexOf("路线已走完") >= 0,
+                            "S344 the panel says the route is finished", status);
+                } catch (Throwable t) {
+                    Probe.check(false, "S344 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { Gameplay.reset(); } catch (Throwable ignored) { }
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
         Probe.core("S100 m16202-4: the panel shows card and potion NAMES, not engine ids",
                 new Runnable(){
             @Override
