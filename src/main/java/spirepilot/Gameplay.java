@@ -244,6 +244,8 @@ public final class Gameplay {
     private static int ventureMapHp = -1;
     private static int ventureMapGold = -1;
     private static String ventureMapText = "";
+    /** The node the map advice chose; the Hud draws a marker around it instead of a row/column. */
+    private static com.megacrit.cardcrawl.map.MapRoomNode ventureMapNode;
     /** 2.0 advice bands: campfire and shop, cached by the screen state they were computed from. */
     private static Object ventureFireRoom;
     private static int ventureFireHp = -1;
@@ -3261,17 +3263,27 @@ public final class Gameplay {
         String suffix = decision != null
                 && decision.infoSet == spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE_ORACLE
                         ? "；有实测参考" : "；仅经验判断";
+        ventureMapNode = null;
         if (decision == null || decision.verdict == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE) {
             ventureMapText = "";
         } else if (decision.verdict
                 == spirepilot.venture.VentureAdvisor.Verdict.INDISTINGUISHABLE) {
             ventureMapText = "副驾驶建议：无法区分（" + decision.reason + suffix + "）";
         } else if (decision.verdict == spirepilot.venture.VentureAdvisor.Verdict.WARN) {
-            String pick = decision.choice == null ? "" : decision.choice.label() + "，";
+            String pick = decision.choice == null ? "" : decision.choice.kind + "，";
             ventureMapText = "副驾驶建议：" + pick + decision.reason + suffix;
         } else {
-            ventureMapText = "副驾驶建议：走 " + decision.choice.label() + "（"
+            ventureMapText = "副驾驶建议：走" + decision.choice.kind + "（地图上已高亮；"
                     + decision.reason + suffix + "）";
+            try {
+                java.util.List<com.megacrit.cardcrawl.map.MapRoomNode> row =
+                        AbstractDungeon.map.get(decision.choice.row);
+                if (row != null) {
+                    ventureMapNode = row.get(decision.choice.col);
+                }
+            } catch (Throwable ignored) {
+                ventureMapNode = null;
+            }
         }
         ventureMapKey = AbstractDungeon.currMapNode;
         ventureMapHp = hp;
@@ -3460,6 +3472,20 @@ public final class Gameplay {
             }
             out.add(new spirepilot.venture.VentureAdvisor.Purchase(c.cardID,
                     c.name + (c.upgraded ? "+" : ""), c.price, score, tier));
+        }
+    }
+
+    /** Screen position of the advised map node, or null when the map is not the current screen. */
+    public static float[] ventureMapMarker() {
+        try {
+            if (!spirepilot.venture.VentureMode.enabled()
+                    || AbstractDungeon.screen != AbstractDungeon.CurrentScreen.MAP
+                    || ventureMapNode == null || ventureMapNode.hb == null) {
+                return null;
+            }
+            return new float[]{ventureMapNode.hb.cX, ventureMapNode.hb.cY};
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 

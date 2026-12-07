@@ -523,7 +523,7 @@ public final class Panel {
                 float maxW = w - 2.0f * pad;
                 String wrapKey = hint + "|" + Math.round(maxW);
                 if (!wrapKey.equals(ventureWrapKey)) {
-                    ventureWrapLines = wrapText(font, hint, tier, maxW, 3);
+                    ventureWrapLines = wrapText(font, hint, tier, maxW, 6);
                     ventureWrapKey = wrapKey;
                 }
                 java.util.List<String> lines = ventureWrapLines;
@@ -550,6 +550,59 @@ public final class Panel {
         } catch (Throwable t) {
             if (failures++ == 0) {
                 Log.error("panel venture render failed", t);
+            }
+        }
+    }
+
+    /**
+     * A2.0 (user: "第几层第几列根本不明显"): draw the advised map node itself. A gold square and a
+     * label sit on the node, so the player never has to translate a row/column into a clickable
+     * spot. Read-only: no hitbox is added and clicks pass through to the map.
+     */
+    public static void renderMapMarker(SpriteBatch sb, float[] point) {
+        if (point == null) {
+            return;
+        }
+        try {
+            float scale = Settings.scale;
+            float r = 24.0f * scale;
+            boolean wasDrawing = sb.isDrawing();
+            Color oldBatch = new Color(sb.getColor());
+            BitmapFont font = FontHelper.topPanelInfoFont != null ? FontHelper.topPanelInfoFont
+                    : FontHelper.buttonLabelFont;
+            Color oldFont = font == null || font.getColor() == null ? null
+                    : new Color(font.getColor());
+            if (!wasDrawing) {
+                sb.begin();
+            }
+            try {
+                stroke(sb, point[0] - r, point[1] - r, 2.0f * r, 2.0f * r,
+                        1.0f, 0.84f, 0.30f, 0.95f);
+                stroke(sb, point[0] - r - 3.0f * scale, point[1] - r - 3.0f * scale,
+                        2.0f * r + 6.0f * scale, 2.0f * r + 6.0f * scale,
+                        1.0f, 0.84f, 0.30f, 0.35f);
+                if (font != null) {
+                    String label = "建议走这里";
+                    float tier = 0.9f;
+                    float tw = textWidth(font, label, tier);
+                    float tx = point[0] - tw * 0.5f;
+                    float ty = point[1] + r + 8.0f * scale;
+                    fill(sb, tx - 6.0f * scale, ty - 2.0f * scale, tw + 12.0f * scale,
+                            22.0f * scale, 0.05f, 0.07f, 0.10f, 0.88f);
+                    text(sb, font, label, tx, ty, tier, 1.0f, 0.84f, 0.30f, 1.0f);
+                }
+            } finally {
+                if (font != null && oldFont != null) {
+                    font.setColor(oldFont);
+                }
+                sb.setColor(oldBatch);
+                if (!wasDrawing) {
+                    sb.end();
+                }
+            }
+        } catch (Throwable t) {
+            if (failures++ == 0) {
+                Log.error("panel map marker failed", t);
             }
         }
     }

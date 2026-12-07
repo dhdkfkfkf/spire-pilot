@@ -306,6 +306,10 @@ public final class Hud implements PostRenderSubscriber {
                         if (!venture.isEmpty()) {
                             spirepilot.ui.Panel.renderVenture(sb, venture);
                         }
+                        // A2.0: draw the advised map node itself; the band no longer asks the
+                        // player to translate "第 N 层 第 M 列" into a spot on the map.
+                        spirepilot.ui.Panel.renderMapMarker(sb,
+                                spirepilot.Gameplay.ventureMapMarker());
                     }
                 } catch (Throwable ignored) {
                     // a failed hint must never take the frame down

@@ -241,7 +241,7 @@ public final class VentureAdvisor {
                     Verdict.INDISTINGUISHABLE, Tier.L0, MAP_BASIS, MAP_UNKNOWNS);
         }
         int confidence = (int) Math.max(50, Math.min(90, 55 + gap * 10));
-        return new MapDecision(best, best.kind + "；HP " + Math.round(hpPct * 100)
+        return new MapDecision(best, "HP " + Math.round(hpPct * 100)
                 + "%，金币 " + gold, confidence, Verdict.PREFER, Tier.L0, MAP_BASIS, MAP_UNKNOWNS);
     }
 
