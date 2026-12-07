@@ -209,11 +209,30 @@ public final class Gameplay {
     /**
      * 1.8.2: how many consecutive times a "this line only ends turns" stop has re-solved the board
      * instead of walking the line. Reset the moment a real (non-end-turn) step lands, so a line that
-     * plays cards gets a fresh allowance each turn. Bounded so a board that keeps producing the same
-     * unusable line cannot spin searches forever.
+     * plays cards gets a fresh allowance each turn.
+     *
+     * <p>1.9.5 (user): the bound is ONE, not three. The first re-solve is a genuinely new question --
+     * the padded tail starts after the real part was played, and the lethal end turn sits after this
+     * turn's card/potion steps were already executed -- so the live board differs from the search
+     * root.
+     * The guards stop BEFORE the end turn is pressed, so a second attempt asks the same board again,
+     * and the solver is deterministic: attempts 2..3 were repeats. One attempt also stops the
+     * "same quiet line cannot spin searches" loop, which is all the bound was ever for.
+     *
+     * <p>Only the PADDED TAIL and the lethal end turn spend this allowance. The live-hand guard --
+     * plan ends turn, live hand can play, live hit incoming -- stops instead: its trigger is mostly
+     * live facts a re-solve cannot move, and spending the allowance there turned the player's own
+     * 自动 presses into identical searches.
      */
-    private static final int QUIET_REPLAN_MAX = 3;
+    private static final int QUIET_REPLAN_MAX = 1;
     private static int quietReplans;
+    /**
+     * 1.9.5 (user): the turn the allowance belongs to. The bound is per SITUATION, not per fight:
+     * a quiet line that shows up on a later turn is a different board (new hand, energy, intent) and
+     * starts with a full allowance. Re-solving never advances the turn -- the guards stop BEFORE the
+     * end turn is pressed -- so a same-board spin still exhausts the bound.
+     */
+    private static int quietReplanTurn = -1;
     /**
      * The board {@link #lastRisk} was measured on. The prediction is taken when the cursor reaches an
      * end-turn step, BEFORE the press, so the warning is on screen while the player still has cards
@@ -590,6 +609,7 @@ public final class Gameplay {
         // The automatic re-solve below calls startQuickSolve(true), and resetting the counter there
         // made the documented bound unreachable (every re-solve reset it before the next stop).
         quietReplans = 0;
+        quietReplanTurn = -1;
         startQuickSolve(false);
     }
 
@@ -2509,6 +2529,7 @@ public final class Gameplay {
         quietStopPlan = null;
         losingAckPlan = null;
         quietReplans = 0;
+        quietReplanTurn = -1;
         // P3-A: reset is "forget everything about this fight", and a prediction is part of it.
         Prefetch.drop();
         // B119: a new fight starts with a clean clock (the menu state itself is the game's).
@@ -3908,14 +3929,31 @@ public final class Gameplay {
      * question from the losing whole-fight line -- it gets a real turn to play instead of a padded
      * tail of end turns.
      *
-     * <p>Bounded by {@link #QUIET_REPLAN_MAX}; the counter resets whenever a non-end-turn step
-     * lands, so a line that does play cards never exhausts it. The cache is bypassed on purpose: a
-     * cache hit would hand back the very line that just failed.
+     * <p>Bounded by {@link #QUIET_REPLAN_MAX} (one attempt): the counter resets whenever a
+     * non-end-turn step lands or the turn changes, so the next real situation gets its own attempt.
+     * The cache is bypassed on purpose: a cache hit would hand back the very line that just failed.
+     *
+     * <p>1.9.5 (user): this is the PADDED-TAIL and LETHAL recovery only. It must not be called for
+     * the live-hand guard (plan ends turn, live hand can play, live hit incoming): there the board
+     * already disagreed with the search, and re-solving spends the player's 自动 presses on the same
+     * answer. That guard stops and keeps the acknowledgement.
      *
      * @return true when a search was started (or queued); false when the caller must stop plainly
      */
     private static boolean tryQuietReplan(String why) {
-        if (!autopilot || quietReplans >= QUIET_REPLAN_MAX || !Gameplay.inFight()) {
+        if (!autopilot || !Gameplay.inFight()) {
+            return false;
+        }
+        // 1.9.5 (user): a new TURN is a new situation -- hand, energy and intent all changed, so an
+        // allowance spent on the last turn's quiet line must not starve this one. The turn cannot
+        // advance while this loop runs (the callers stop before the end turn is pressed), so the
+        // same-board bound still holds.
+        int turn = GameActionManager.turn;
+        if (turn != quietReplanTurn) {
+            quietReplanTurn = turn;
+            quietReplans = 0;
+        }
+        if (quietReplans >= QUIET_REPLAN_MAX) {
             return false;
         }
         ++quietReplans;
@@ -4046,13 +4084,22 @@ public final class Gameplay {
             // 1.7.4 (user 2026-11-21): the sandbox and the live fight can diverge (that report had
             // digestMatch=false on 92 of 93 steps). When the plan's whole turn is "end turn" while
             // the live hand does hold a playable card, following it means standing there taking the
-            // hit -- stop and ask for a re-solve instead.
+            // hit -- stop instead. The next 自动 press is the explicit "walk it anyway" (see
+            // toggleAutopilot); 计算 is the "solve this board again".
             //
             // 1.8.2: the HURT test is read from the LIVE board, not from the sandbox prediction.
             // The prediction shares the sandbox with the search that produced the line, so when the
             // sandbox under-counted the hit (or missed a heal) it read damage == 0 and the guard
             // silently let the line end turn after turn. Intent damage and current block are facts
             // the live engine already has; the risk number is only a second, optional vote.
+            //
+            // 1.9.5 (user): this guard does NOT re-solve. Two of its three conditions are live facts
+            // no search can change, and the usual cause -- a sandbox that mispriced the hit -- gives
+            // the same answer when the sandbox runs again. The automatic re-solve was also what broke
+            // the acknowledgement: it cleared quietStopPlan (through startQuickSolve), so a 自动 press
+            // meant to walk the line was spent on another identical search. Three such presses burned
+            // the whole allowance, in 半自动 as well as 全自动. The plain stop below keeps the ack,
+            // and the padded-tail replan (a genuinely different board) is untouched.
             int incoming = Gameplay.intentDamage();
             int held = AbstractDungeon.player == null ? 0 : AbstractDungeon.player.currentBlock;
             boolean liveHurt = incoming > held;
@@ -4063,17 +4110,8 @@ public final class Gameplay {
                     && losingAckPlan != plan) {
                 quietStopPlan = plan;
                 stepTarget = -1;
-                String why = "计划这一回合不出牌，但手上有可打出的牌、结束回合会掉血"
-                        + "（局面与计划不一致）";
-                // 1.8.2: in auto mode the recovery is a fresh search on the live board, not a stop
-                // that waits for the player. Bounded; falls back to the plain stop when exhausted.
-                if (Gameplay.tryQuietReplan(why)) {
-                    return false;
-                }
-                Gameplay.stopAutopilot(why + (quietReplans >= QUIET_REPLAN_MAX
-                        ? "；已自动重算 " + quietReplans + " 次仍没有算出能出牌的线"
-                        : "")
-                        + "；已停下，点「计算」重算；要按这条线继续，再点一次「自动」");
+                Gameplay.stopAutopilot("计划这一回合不出牌，但手上有可打出的牌、结束回合会掉血"
+                        + "（局面与计划不一致）；已停下：点「计算」换一条线，或再点一次「自动」按这条线走");
                 return false;
             }
             // 1.8.3: B220-3 removed the "this end turn would kill you" STOP in autoplay because a
@@ -5585,6 +5623,10 @@ public final class Gameplay {
         // the button is not a dead end. A fresh 计算 clears both flags.
         if (!autopilot && plan != null && quietStopPlan == plan) {
             losingAckPlan = plan;
+            // 1.9.5 (user): this press IS the confirmation. The stop that left quietStopPlan behind
+            // already said what the line is (a padded tail / a plan that mistrusts the live hand);
+            // asking the weak-line gate for a SECOND press made the message's "再点一次自动" false.
+            weakConfirmed = true;
         }
         if (!autopilot && !Gameplay.hasPlan()) {
             // Turning autopilot on without a plan is a request to solve and go, not an error.
@@ -5866,14 +5908,30 @@ public final class Gameplay {
                 + " status=" + status;
     }
 
-    /** Probe hook (S335/S336): set the quiet-line re-solve allowance (0 fresh, 3 exhausted). */
+    /** Probe hook (S335/S336): set the quiet-line allowance (0 fresh, quietReplanMaxForTest() spent). */
     public static void setQuietReplansForTest(int n) {
+        setQuietReplansForTest(n, GameActionManager.turn);
+    }
+
+    /** Probe hook (S345): same, with the TURN the allowance belongs to (a stale turn must reset). */
+    public static void setQuietReplansForTest(int n, int turn) {
         quietReplans = Math.max(0, n);
+        quietReplanTurn = turn;
     }
 
     /** Probe hook (S336): the allowance that survives an automatic re-solve (the bound must hold). */
     public static int quietReplansForTest() {
         return quietReplans;
+    }
+
+    /** Probe hook (S345): the turn the current allowance is attached to. */
+    public static int quietReplanTurnForTest() {
+        return quietReplanTurn;
+    }
+
+    /** Probe hook (S335): the documented bound itself, so a gate never hard-codes it. */
+    public static int quietReplanMaxForTest() {
+        return QUIET_REPLAN_MAX;
     }
 
     /** Probe hook (S127): feed the drift path one step, to prove it no longer drops the plan. */

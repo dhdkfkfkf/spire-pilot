@@ -3532,8 +3532,8 @@ public final class Probe {
                 Solver.Result r = Solver.resultForTest(Arrays.asList(pad),
                         new int[]{GameActionManager.turn}, new int[]{80});
                 // Exhaust the auto re-solve allowance so this gate checks the plain stop (the
-                // re-solve path is S336's job).
-                Gameplay.setQuietReplansForTest(3);
+                // re-solve paths are S338's and S345's job). 1.9.5: the bound itself is 1.
+                Gameplay.setQuietReplansForTest(Gameplay.quietReplanMaxForTest());
                 Gameplay.installPlanForTest(r, 0);
                 int turnBefore = GameActionManager.turn;
                 boolean ran = Gameplay.executeStep();
@@ -3591,20 +3591,34 @@ public final class Probe {
                 boolean ran = Gameplay.executeStep();
                 boolean stopped = !Gameplay.autopilot();
                 boolean stayed = Gameplay.currentStep() == 0 && !Gameplay.pendingForTest();
-                // 1.8.2: the recovery is a fresh search on the live board, not a dead stop.
+                // 1.9.5 (user): the guard stops; it does NOT re-solve. Two of its conditions are live
+                // facts a search cannot change, and the sandbox that mispriced the hit answers the
+                // same way again. The re-solve also cleared quietStopPlan, so the player's 自动 press
+                // was spent on another identical search instead of walking the line.
                 boolean replanned = Gameplay.quickSearching() || Gameplay.solveQueuedForTest();
-                // 1.8.3 (audit): the allowance must SURVIVE startQuickSolve. Resetting it there made
-                // the documented 3-attempt bound unreachable (every re-solve cleared it).
                 int allowance = Gameplay.quietReplansForTest();
+                // The ack must survive the stop AND be one press: 自动 marks THIS plan, autoplay
+                // starts (the weak-line confirm is answered by the stop itself), no search starts,
+                // and the same step then runs.
+                Gameplay.toggleAutopilot();
+                boolean ackStarted = Gameplay.autopilot();
+                boolean ackSearched = Gameplay.quickSearching() || Gameplay.solveQueuedForTest();
+                boolean ranAfterAck = Gameplay.executeStep();
                 Log.info("  S336: ran=" + ran + " stopped=" + stopped + " stayed=" + stayed
-                        + " replanned=" + replanned + " allowance=" + allowance);
+                        + " replanned=" + replanned + " allowance=" + allowance
+                        + " ackStarted=" + ackStarted + " ackSearched=" + ackSearched
+                        + " ackRan=" + ranAfterAck);
                 Probe.check(!ran && stopped && stayed,
                         "a safe-looking end turn is still refused while the live intent would hit", "");
-                Probe.check(replanned,
-                        "the quiet turn starts a re-solve of the live board instead of dead-stopping", "");
-                Probe.check(allowance == 1,
-                        "the re-solve allowance survives startQuickSolve (the 3-attempt bound holds)",
+                Probe.check(!replanned,
+                        "the live-hand guard stops plainly instead of re-solving the same board", "");
+                Probe.check(allowance == 0,
+                        "the guard does not spend the allowance (半自动's 自动 press must not be a re-solve)",
                         "allowance=" + allowance);
+                Probe.check(ackStarted && !ackSearched,
+                        "ONE 自动 press walks the accepted line instead of starting another search", "");
+                Probe.check(ranAfterAck,
+                        "pressing 自动 again walks the line the player accepted", "");
                 Gameplay.reset();
             }
         });
@@ -9129,6 +9143,56 @@ public final class Probe {
                             "S344 the panel says the route is finished", status);
                 } catch (Throwable t) {
                     Probe.check(false, "S344 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { Gameplay.reset(); } catch (Throwable ignored) { }
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
+        Probe.core("S345 1.9.5: a later turn's quiet line starts with a fresh re-solve allowance",
+                new Runnable(){
+            @Override
+            public void run() {
+                // User: an allowance burned by one quiet line starved a COMPLETELY different quiet
+                // line later in the same fight -- the counter was per-fight. The allowance now
+                // belongs to the turn: the same board still exhausts the bound (S335), a new turn
+                // starts at 0, so one line can no longer starve the next.
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9345L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Defend_R", "Bash"};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    PlanCache.clear();
+                    Gameplay.reset();
+                    int turn = GameActionManager.turn;
+                    // The old fight's allowance, stamped with an EARLIER turn, must not stop this
+                    // line cold: the first quiet stop of the new turn re-solves.
+                    Gameplay.setQuietReplansForTest(3, turn - 1);
+                    Action pad = Action.endTurn();
+                    pad.padding = true;
+                    Solver.Result r = Solver.resultForTest(Arrays.asList(pad),
+                            new int[]{turn}, new int[]{80});
+                    Gameplay.installPlanForTest(r, 0);
+                    boolean ran = Gameplay.executeStep();
+                    boolean replanned = Gameplay.quickSearching() || Gameplay.solveQueuedForTest();
+                    int allowance = Gameplay.quietReplansForTest();
+                    int stamped = Gameplay.quietReplanTurnForTest();
+                    Log.info("  S345: turn=" + turn + " ran=" + ran + " replanned=" + replanned
+                            + " allowance=" + allowance + " stamped=" + stamped);
+                    Probe.check(!ran, "S345 the padded end turn is still not submitted", "");
+                    Probe.check(replanned,
+                            "S345 a quiet line on a new turn gets a re-solve again (no fight-wide starvation)",
+                            "");
+                    Probe.check(allowance == 1,
+                            "S345 the allowance restarted at 0 and this is its first use",
+                            "allowance=" + allowance);
+                    Probe.check(stamped == turn, "S345 the allowance is stamped with the live turn",
+                            "stamped=" + stamped);
+                } catch (Throwable t) {
+                    Probe.check(false, "S345 ran without throwing", String.valueOf(t));
                 } finally {
                     try { Gameplay.reset(); } catch (Throwable ignored) { }
                     try { World.forceRestore(); } catch (Throwable ignored) { }
