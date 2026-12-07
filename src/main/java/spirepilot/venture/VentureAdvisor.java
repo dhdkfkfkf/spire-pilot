@@ -15,21 +15,100 @@ import java.util.List;
  */
 public final class VentureAdvisor {
 
+    /** Evidence tier: L0 heuristic, L1A/L1B sandbox benchmark (small/large sample), L2 calibrated. */
+    public enum Tier { L0, L1A, L1B, L2 }
+
+    /** Which information set produced the advice. Declared, never silent. */
+    public enum InfoSet { VISIBLE, VISIBLE_ORACLE }
+
+    /** A recommendation is allowed to say "cannot tell", "no advice", or "risk flagged". */
+    public enum Verdict { PREFER, INDISTINGUISHABLE, WARN, NO_ADVICE }
+
+    static final double CARD_TIE_GAP = 0.8;
+    static final double MAP_TIE_GAP = 0.5;
+    static final String CARD_BASIS = "启发式：稀有度/类型/数值/费用/牌组结构";
+    static final String CARD_UNKNOWNS = "未评估：抽牌稳定性、遗物联动、Mod 卡效果";
+    static final String MAP_BASIS = "启发式：可达下一层节点类型 + HP/金币";
+    static final String MAP_UNKNOWNS = "未评估：牌组强度、精英对局、事件/商店内容、后续路径";
+    static final String FIRE_BASIS = "启发式：当前 HP + 可见篝火选项";
+    static final String FIRE_UNKNOWNS = "未评估：升级哪张牌、后续路线、遗物联动";
+    static final String SHOP_BASIS = "启发式：金币 + 可见商品 + 沙盒基准";
+    static final String SHOP_UNKNOWNS = "未评估：遗物/药水价值、后续商店、删牌后的牌组曲线";
+
     public static final class Decision {
-        /** The recommended card, or null for "skip". */
+        /** The recommended card, or null for "skip" / "no advice". */
         public final AbstractCard choice;
         public final String reason;
         /** 0..100; how far the best option is ahead of the runner-up. */
         public final int confidence;
+        public final Verdict verdict;
+        public final Tier tier;
+        public final String basis;
+        public final String unknowns;
+        public final InfoSet infoSet;
 
-        Decision(AbstractCard choice, String reason, int confidence) {
+        Decision(AbstractCard choice, String reason, int confidence, Verdict verdict, Tier tier,
+                 String basis, String unknowns) {
+            this(choice, reason, confidence, verdict, tier, basis, unknowns, InfoSet.VISIBLE);
+        }
+
+        Decision(AbstractCard choice, String reason, int confidence, Verdict verdict, Tier tier,
+                 String basis, String unknowns, InfoSet infoSet) {
             this.choice = choice;
             this.reason = reason;
             this.confidence = confidence;
+            this.verdict = verdict;
+            this.tier = tier;
+            this.basis = basis;
+            this.unknowns = unknowns;
+            this.infoSet = infoSet == null ? InfoSet.VISIBLE : infoSet;
         }
 
         public boolean isSkip() {
-            return choice == null;
+            return verdict == Verdict.PREFER && choice == null;
+        }
+    }
+
+    /**
+     * A read-only recommendation for a non-card screen (campfire / shop). It names the action in
+     * plain text so the same band can render it; it never performs the action.
+     */
+    public static final class RoomDecision {
+        /** "休息" / "升级" / "删牌" / a purchase label; null means "do nothing" or no advice. */
+        public final String choice;
+        public final String reason;
+        public final int confidence;
+        public final Verdict verdict;
+        public final Tier tier;
+        public final String basis;
+        public final String unknowns;
+
+        RoomDecision(String choice, String reason, int confidence, Verdict verdict, Tier tier,
+                     String basis, String unknowns) {
+            this.choice = choice;
+            this.reason = reason;
+            this.confidence = confidence;
+            this.verdict = verdict;
+            this.tier = tier == null ? Tier.L0 : tier;
+            this.basis = basis;
+            this.unknowns = unknowns;
+        }
+    }
+
+    /** One shop card with its price and the sandbox preference score (0 when not covered). */
+    public static final class Purchase {
+        public final String id;
+        public final String label;
+        public final int price;
+        public final double score;
+        public final Tier tier;
+
+        public Purchase(String id, String label, int price, double score, Tier tier) {
+            this.id = id;
+            this.label = label;
+            this.price = price;
+            this.score = score;
+            this.tier = tier == null ? Tier.L0 : tier;
         }
     }
 
@@ -38,7 +117,8 @@ public final class VentureAdvisor {
 
     public static Decision cardReward(List<AbstractCard> options, DeckSummary deck) {
         if (options == null || options.isEmpty()) {
-            return new Decision(null, "没有可选卡牌", 0);
+            return new Decision(null, "没有可选卡牌", 0, Verdict.NO_ADVICE, Tier.L0,
+                    CARD_BASIS, CARD_UNKNOWNS);
         }
         AbstractCard best = null;
         double bestScore = Double.NEGATIVE_INFINITY;
@@ -60,15 +140,20 @@ public final class VentureAdvisor {
             }
         }
         if (best == null || bestScore < 0) {
-            return new Decision(null, "没有值得拿的牌", 70);
+            return new Decision(null, "没有值得拿的牌", 70, Verdict.PREFER, Tier.L0,
+                    CARD_BASIS, CARD_UNKNOWNS);
         }
         double gap = second == null ? bestScore : Math.max(0, bestScore - secondScore);
+        if (second != null && gap < CARD_TIE_GAP) {
+            return new Decision(null, best.name + " 与 " + second.name + " 差异不显著", 50,
+                    Verdict.INDISTINGUISHABLE, Tier.L0, CARD_BASIS, CARD_UNKNOWNS);
+        }
         int confidence = (int) Math.max(50, Math.min(95, 55 + gap * 8));
         return new Decision(best, best.name + (best.upgraded ? "+" : "")
                 + "（" + rarityLabel(best.rarity) + typeLabel(best.type)
                 + (deck == null ? "" : "；牌组 " + deck.attacks + " 攻/" + deck.skills
                         + " 技/" + deck.powers + " 能") + "）",
-                confidence);
+                confidence, Verdict.PREFER, Tier.L0, CARD_BASIS, CARD_UNKNOWNS);
     }
 
     /** A4: one visible next node of the map. */
@@ -92,11 +177,27 @@ public final class VentureAdvisor {
         public final MapChoice choice;
         public final String reason;
         public final int confidence;
+        public final Verdict verdict;
+        public final Tier tier;
+        public final String basis;
+        public final String unknowns;
+        public final InfoSet infoSet;
 
-        MapDecision(MapChoice choice, String reason, int confidence) {
+        MapDecision(MapChoice choice, String reason, int confidence, Verdict verdict, Tier tier,
+                    String basis, String unknowns) {
+            this(choice, reason, confidence, verdict, tier, basis, unknowns, InfoSet.VISIBLE);
+        }
+
+        MapDecision(MapChoice choice, String reason, int confidence, Verdict verdict, Tier tier,
+                    String basis, String unknowns, InfoSet infoSet) {
             this.choice = choice;
             this.reason = reason;
             this.confidence = confidence;
+            this.verdict = verdict;
+            this.tier = tier;
+            this.basis = basis;
+            this.unknowns = unknowns;
+            this.infoSet = infoSet == null ? InfoSet.VISIBLE : infoSet;
         }
     }
 
@@ -107,7 +208,8 @@ public final class VentureAdvisor {
      */
     public static MapDecision mapChoice(List<MapChoice> choices, int hp, int maxHp, int gold) {
         if (choices == null || choices.isEmpty()) {
-            return new MapDecision(null, "没有可走的节点", 0);
+            return new MapDecision(null, "没有可走的节点", 0, Verdict.NO_ADVICE, Tier.L0,
+                    MAP_BASIS, MAP_UNKNOWNS);
         }
         double hpPct = maxHp <= 0 ? 1.0 : Math.max(0.0, Math.min(1.0, hp / (double) maxHp));
         MapChoice best = null;
@@ -130,12 +232,17 @@ public final class VentureAdvisor {
             }
         }
         if (best == null) {
-            return new MapDecision(null, "没有可走的节点", 0);
+            return new MapDecision(null, "没有可走的节点", 0, Verdict.NO_ADVICE, Tier.L0,
+                    MAP_BASIS, MAP_UNKNOWNS);
         }
         double gap = second == null ? bestScore : Math.max(0, bestScore - secondScore);
+        if (second != null && gap < MAP_TIE_GAP) {
+            return new MapDecision(null, best.kind + " 与 " + second.kind + " 差异不显著", 50,
+                    Verdict.INDISTINGUISHABLE, Tier.L0, MAP_BASIS, MAP_UNKNOWNS);
+        }
         int confidence = (int) Math.max(50, Math.min(90, 55 + gap * 10));
         return new MapDecision(best, best.kind + "；HP " + Math.round(hpPct * 100)
-                + "%，金币 " + gold, confidence);
+                + "%，金币 " + gold, confidence, Verdict.PREFER, Tier.L0, MAP_BASIS, MAP_UNKNOWNS);
     }
 
     static double nodeScore(String kind, double hpPct, int gold) {
@@ -155,6 +262,84 @@ public final class VentureAdvisor {
             return hpPct >= 0.5 ? 1.2 : 0.3;
         }
         return 1.0;
+    }
+
+    /**
+     * Campfire: rest vs smith, from visible HP and the options the fire actually offers. Card-level
+     * upgrade choice is deliberately NOT attempted here (it needs the deck and the upgrade deltas);
+     * the hint says which action, not which card.
+     */
+    public static RoomDecision campfire(int hp, int maxHp, boolean canRest, boolean canSmith) {
+        double hpPct = maxHp <= 0 ? 1.0 : Math.max(0.0, Math.min(1.0, hp / (double) maxHp));
+        int pct = (int) Math.round(hpPct * 100);
+        if (!canRest && !canSmith) {
+            return new RoomDecision(null, "没有可用的篝火选项", 0, Verdict.NO_ADVICE, Tier.L0,
+                    FIRE_BASIS, FIRE_UNKNOWNS);
+        }
+        if (canRest && !canSmith) {
+            return new RoomDecision("休息", "只能休息；HP " + pct + "%",
+                    hpPct < 0.5 ? 80 : 65, Verdict.PREFER, Tier.L0, FIRE_BASIS, FIRE_UNKNOWNS);
+        }
+        if (!canRest) {
+            return new RoomDecision("升级", "只能升级；HP " + pct + "%", 60,
+                    Verdict.PREFER, Tier.L0, FIRE_BASIS, FIRE_UNKNOWNS);
+        }
+        if (hpPct < 0.50) {
+            return new RoomDecision("休息", "HP " + pct + "%，先把血线拉回来",
+                    hpPct < 0.35 ? 85 : 75, Verdict.PREFER, Tier.L0, FIRE_BASIS, FIRE_UNKNOWNS);
+        }
+        if (hpPct >= 0.75) {
+            return new RoomDecision("升级", "HP " + pct + "%，升级的长期收益更高", 70,
+                    Verdict.PREFER, Tier.L0, FIRE_BASIS, FIRE_UNKNOWNS);
+        }
+        return new RoomDecision(null, "HP " + pct + "%，休息与升级都合理", 50,
+                Verdict.INDISTINGUISHABLE, Tier.L0, FIRE_BASIS, FIRE_UNKNOWNS);
+    }
+
+    /**
+     * Shop: purge first when the deck has a real target and the purse covers it; otherwise buy the
+     * best affordable card that the sandbox table actually covers. Relics and potions are not
+     * scored (no evidence), so they are never recommended.
+     */
+    public static RoomDecision shop(int gold, int purgeCost, boolean purgeWorth,
+                                    int purgeTargets, List<Purchase> purchases) {
+        if (purgeWorth && purgeCost > 0 && gold >= purgeCost) {
+            return new RoomDecision("删牌", "金币 " + gold + "，删牌 " + purgeCost
+                    + "；牌组里可删的诅咒/基础攻击 " + purgeTargets + " 张", 75,
+                    Verdict.PREFER, Tier.L0, SHOP_BASIS, SHOP_UNKNOWNS);
+        }
+        Purchase best = null;
+        Purchase second = null;
+        if (purchases != null) {
+            for (Purchase p : purchases) {
+                if (p == null || p.price <= 0 || p.price > gold || p.score <= 0) {
+                    continue;
+                }
+                if (best == null || p.score > best.score) {
+                    second = best;
+                    best = p;
+                } else if (second == null || p.score > second.score) {
+                    second = p;
+                }
+            }
+        }
+        if (best == null) {
+            if (purchases == null || purchases.isEmpty()) {
+                return new RoomDecision(null, "没有可评估的商品（基准表未覆盖）", 0,
+                        Verdict.NO_ADVICE, Tier.L0, SHOP_BASIS, SHOP_UNKNOWNS);
+            }
+            return new RoomDecision(null, "没有值得买且买得起的牌，建议攒钱；金币 " + gold, 60,
+                    Verdict.PREFER, Tier.L0, SHOP_BASIS, SHOP_UNKNOWNS);
+        }
+        if (second != null && best.score - second.score < 0.5) {
+            return new RoomDecision(null, best.label + " 与 " + second.label
+                    + " 差异不显著；金币 " + gold, 50, Verdict.INDISTINGUISHABLE,
+                    best.tier, SHOP_BASIS, SHOP_UNKNOWNS);
+        }
+        int confidence = (int) Math.max(55, Math.min(80, 55 + (best.score
+                - (second == null ? 0 : second.score)) * 3));
+        return new RoomDecision(best.label, best.price + " 金币",
+                confidence, Verdict.PREFER, best.tier, SHOP_BASIS, SHOP_UNKNOWNS);
     }
 
     static double score(AbstractCard c, DeckSummary deck) {

@@ -297,6 +297,20 @@ public final class Hud implements PostRenderSubscriber {
         // m05752: and nothing at all outside a fight. The map, the event screens and the rest site
         // are all GAMEPLAY, so the old check let the panel sit on top of the map with nothing to say.
         if (!demo && !spirepilot.ui.PhaseGate.fighting()) {
+            // A1/A4: outside a fight the combat panel is intentionally hidden; the card-reward and
+            // map hints get a one-band surface of their own. A hidden panel means no hint either.
+            if (enabled) {
+                try {
+                    if (CardCrawlGame.mode == CardCrawlGame.GameMode.GAMEPLAY) {
+                        String venture = spirepilot.Gameplay.ventureHint();
+                        if (!venture.isEmpty()) {
+                            spirepilot.ui.Panel.renderVenture(sb, venture);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // a failed hint must never take the frame down
+                }
+            }
             return;
         }
         // 1.1.0 (user m04872): no list is pushed in any more, so there is nothing to wait for. The

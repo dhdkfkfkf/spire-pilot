@@ -234,6 +234,29 @@ public final class Gameplay {
     private static Object ventureHintGroup;
     private static int ventureHintDeck = -1;
     private static String ventureHintText = "";
+    /** P3 auto-pick: one attempt per reward group, after the screen has been up for a beat. */
+    private static final long AUTO_REWARD_DELAY_MS = 700L;
+    private static Object autoRewardGroup;
+    private static long autoRewardAt;
+    private static boolean autoRewardTried;
+    /** A4 cache: one advice (and one telemetry line) per map position + HP + gold. */
+    private static Object ventureMapKey;
+    private static int ventureMapHp = -1;
+    private static int ventureMapGold = -1;
+    private static String ventureMapText = "";
+    /** 2.0 advice bands: campfire and shop, cached by the screen state they were computed from. */
+    private static Object ventureFireRoom;
+    private static int ventureFireHp = -1;
+    private static String ventureFireText = "";
+    private static Object ventureShopKey;
+    private static int ventureShopGold = -1;
+    private static String ventureShopText = "";
+    /**
+     * P4 fusion: the optional RNG oracle. Default UNAVAILABLE, so the shipping behaviour stays
+     * visible-only. The fusion layer refuses it unless it declares reliability.
+     */
+    /** null = auto-select by character (vanilla table or the 字修 table); non-null = test override. */
+    private static spirepilot.venture.VentureOracle ventureOracle;
 
     /**
      * 1.8.2: how many consecutive times a "this line only ends turns" stop has re-solved the board
@@ -2044,6 +2067,9 @@ public final class Gameplay {
             if (World.anyInstalled()) {
                 World.forceRestore();
             }
+            // P3: the only out-of-combat action the mode may take. A no-op unless both the advice
+            // switch and the (default-off) auto switch are on.
+            Gameplay.maybeAutoCardReward();
             // B52: a rebuilt dungeon invalidates every static we keep; checked here so it can never
             // see an installed sandbox copy.
             Gameplay.detectWorldSwitch();
@@ -2107,6 +2133,7 @@ public final class Gameplay {
                         // B147: the divergence replan allowance is per COMBAT -- a new fight starts
                         // with a fresh one, so one bad simulation cannot eat the next fight's.
                         origin = ContentOrigin.inspect();
+                        Gameplay.noteCalibrationFightStart();
                         Log.info("combat detected: the 计算 button solves it | " + origin.describe());
                     }
                 } else {
@@ -2126,6 +2153,9 @@ public final class Gameplay {
                     // P3-A: a prediction is about a board in the fight that just ended. Keeping it
                     // would let a later fight inherit an answer about a different one.
                     Prefetch.drop();
+                    // P2: resolve the armed prediction against this fight, before anything else can
+                    // move the board (hp, deck, act) it was made for.
+                    Gameplay.noteCalibrationFightEnd();
                     Log.info("fight over: the route stays on the panel | " + status);
                 }
             }
@@ -2913,6 +2943,12 @@ public final class Gameplay {
      */
     public static String ventureHint() {
         try {
+            // 2.0 config: main menu -> Mods -> Spire Pilot -> Config. Off makes Spire Pilot a PURE
+            // in-combat solver: no advice band, no venture telemetry, no benchmark-table lookup.
+            // Combat solving/execution is untouched.
+            if (!spirepilot.venture.VentureMode.enabled()) {
+                return "";
+            }
             if (AbstractDungeon.player == null) {
                 return "";
             }
@@ -2922,9 +2958,95 @@ public final class Gameplay {
             if (AbstractDungeon.screen == AbstractDungeon.CurrentScreen.MAP) {
                 return Gameplay.mapHint();
             }
+            if (AbstractDungeon.screen == AbstractDungeon.CurrentScreen.SHOP) {
+                return Gameplay.shopHint();
+            }
+            if (AbstractDungeon.getCurrRoom()
+                    instanceof com.megacrit.cardcrawl.rooms.RestRoom) {
+                return Gameplay.campfireHint();
+            }
             return "";
         } catch (Throwable t) {
             return "";
+        }
+    }
+
+    private static String cardRewardState(int deckSize) {
+        return "hp=" + AbstractDungeon.player.currentHealth + "/"
+                + AbstractDungeon.player.maxHealth + ",gold=" + AbstractDungeon.player.gold
+                + ",deck=" + deckSize + ",act=" + AbstractDungeon.actNum
+                + ",asc=" + AbstractDungeon.ascensionLevel;
+    }
+
+    /** The visible advice, optionally confirmed/broken by the active oracle. No telemetry here. */
+    private static spirepilot.venture.VentureAdvisor.Decision cardRewardDecision(
+            java.util.List<AbstractCard> group, String state) {
+        spirepilot.venture.VentureAdvisor.Decision decision =
+                spirepilot.venture.VentureAdvisor.cardReward(group,
+                        spirepilot.venture.DeckSummary.of(
+                                AbstractDungeon.player.masterDeck.group));
+        return spirepilot.venture.VentureFusion.fuseCard(
+                decision, group, Gameplay.activeOracle(), state);
+    }
+
+    /**
+     * P3: the only place that may take a card without a click. It is off by default, needs the
+     * advice switch AND the auto switch, waits for the screen to settle, and asks
+     * {@link spirepilot.venture.VentureAuto} -- the policy seam -- rather than re-deriving a rule.
+     * A refusal is logged with its reason and the pick stays with the player.
+     */
+    private static void maybeAutoCardReward() {
+        try {
+            if (!spirepilot.venture.VentureMode.enabled()
+                    || !spirepilot.venture.VentureMode.auto()) {
+                autoRewardGroup = null;
+                return;
+            }
+            if (AbstractDungeon.player == null
+                    || AbstractDungeon.screen != AbstractDungeon.CurrentScreen.CARD_REWARD) {
+                autoRewardGroup = null;
+                return;
+            }
+            com.megacrit.cardcrawl.screens.CardRewardScreen r = AbstractDungeon.cardRewardScreen;
+            if (r == null || r.rewardGroup == null || r.rewardGroup.isEmpty() || r.hasTakenAll) {
+                autoRewardGroup = null;
+                return;
+            }
+            if (r.rewardGroup != autoRewardGroup) {
+                autoRewardGroup = r.rewardGroup;
+                autoRewardAt = now();
+                autoRewardTried = false;
+                return;
+            }
+            if (autoRewardTried || now() - autoRewardAt < AUTO_REWARD_DELAY_MS) {
+                return;
+            }
+            autoRewardTried = true;
+            int deckSize = AbstractDungeon.player.masterDeck.group.size();
+            spirepilot.venture.VentureAdvisor.Decision decision =
+                    Gameplay.cardRewardDecision(r.rewardGroup,
+                            Gameplay.cardRewardState(deckSize));
+            spirepilot.venture.bench.BenchmarkTable.Entry entry = null;
+            if (decision != null && decision.choice != null) {
+                entry = spirepilot.venture.TableOracle.forPlayer().table().get(
+                        decision.choice.cardID, AbstractDungeon.actNum,
+                        AbstractDungeon.ascensionLevel);
+            }
+            if (!spirepilot.venture.VentureAuto.mayAutoPick(decision, true, entry)) {
+                Log.info("venture-auto: 不自动拿（证据不足或未分离），牌留给你"
+                        + (decision == null ? "" : "：" + decision.verdict + "/" + decision.tier));
+                return;
+            }
+            if (spirepilot.drive.Driver.takeCardReward(decision.choice)) {
+                Log.info("venture-auto|took|card=" + decision.choice.cardID
+                        + "|tier=" + decision.tier + "|conf=" + decision.confidence
+                        + "|pred=" + (entry == null ? "n/a"
+                                : entry.wins + "/" + entry.fights));
+            } else {
+                Log.info("venture-auto: 引擎拒绝了这次拿牌，牌留给你点击");
+            }
+        } catch (Throwable t) {
+            Log.info("venture-auto: skipped this frame (" + t + ")");
         }
     }
 
@@ -2939,16 +3061,51 @@ public final class Gameplay {
         if (group == ventureHintGroup && deckSize == ventureHintDeck) {
             return ventureHintText;
         }
+        String state = Gameplay.cardRewardState(deckSize);
         spirepilot.venture.VentureAdvisor.Decision decision =
-                spirepilot.venture.VentureAdvisor.cardReward(group,
-                        spirepilot.venture.DeckSummary.of(
-                                AbstractDungeon.player.masterDeck.group));
+                Gameplay.cardRewardDecision(group, state);
         ventureHintGroup = group;
         ventureHintDeck = deckSize;
-        ventureHintText = decision == null ? ""
-                : decision.isSkip()
-                        ? "副驾驶建议：跳过（" + decision.reason + "）"
-                        : "副驾驶建议：拿 " + decision.reason;
+        StringBuilder options = new StringBuilder();
+        for (AbstractCard c : group) {
+            if (options.length() > 0) {
+                options.append(',');
+            }
+            if (c != null) {
+                options.append(c.cardID).append(c.upgraded ? "+" : "");
+            }
+        }
+        spirepilot.venture.VentureTelemetry.record("card_reward", options.toString(),
+                decision == null ? "NO_ADVICE" : decision.verdict.name(),
+                decision == null ? "L0" : decision.tier.name(),
+                decision == null ? "VISIBLE" : decision.infoSet.name(),
+                decision == null || decision.choice == null ? "-" : decision.choice.cardID,
+                decision == null ? 0 : decision.confidence,
+                decision == null ? "" : decision.basis,
+                decision == null ? "" : decision.unknowns,
+                state);
+        // P2: the same advice arms a "prediction vs the next fight" record. Only a card with a
+        // table row arms it; the heuristic has no number to be calibrated against.
+        spirepilot.venture.VentureCalibration.noteAdvice("card_reward",
+                decision == null || decision.choice == null ? null : decision.choice.cardID,
+                AbstractDungeon.actNum, AbstractDungeon.ascensionLevel);
+        String suffix = decision != null
+                && decision.infoSet == spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE_ORACLE
+                        ? "；含预读" : "；启发式";
+        if (decision == null || decision.verdict == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE) {
+            ventureHintText = "";
+        } else if (decision.verdict
+                == spirepilot.venture.VentureAdvisor.Verdict.INDISTINGUISHABLE) {
+            ventureHintText = "副驾驶建议：无法区分（" + decision.reason + suffix + "）";
+        } else if (decision.verdict == spirepilot.venture.VentureAdvisor.Verdict.WARN) {
+            String pick = decision.choice == null ? ""
+                    : decision.choice.name + (decision.choice.upgraded ? "+" : "") + "，";
+            ventureHintText = "副驾驶建议：" + pick + decision.reason + suffix;
+        } else if (decision.isSkip()) {
+            ventureHintText = "副驾驶建议：跳过（" + decision.reason + suffix + "）";
+        } else {
+            ventureHintText = "副驾驶建议：拿 " + decision.reason + suffix;
+        }
         return ventureHintText;
     }
 
@@ -2959,6 +3116,12 @@ public final class Gameplay {
     private static String mapHint() {
         if (AbstractDungeon.currMapNode == null || AbstractDungeon.map == null) {
             return "";
+        }
+        int hp = AbstractDungeon.player.currentHealth;
+        int gold = AbstractDungeon.player.gold;
+        if (AbstractDungeon.currMapNode == ventureMapKey && hp == ventureMapHp
+                && gold == ventureMapGold) {
+            return ventureMapText;
         }
         java.util.ArrayList<spirepilot.venture.VentureAdvisor.MapChoice> choices =
                 new java.util.ArrayList<spirepilot.venture.VentureAdvisor.MapChoice>();
@@ -2979,14 +3142,232 @@ public final class Gameplay {
                     edge.dstY, edge.dstX, Gameplay.roomKind(node.room)));
         }
         spirepilot.venture.VentureAdvisor.MapDecision decision =
-                spirepilot.venture.VentureAdvisor.mapChoice(choices,
-                        AbstractDungeon.player.currentHealth,
-                        AbstractDungeon.player.maxHealth,
-                        AbstractDungeon.player.gold);
-        if (decision == null || decision.choice == null) {
+                spirepilot.venture.VentureAdvisor.mapChoice(choices, hp,
+                        AbstractDungeon.player.maxHealth, gold);
+        StringBuilder options = new StringBuilder();
+        for (spirepilot.venture.VentureAdvisor.MapChoice c : choices) {
+            if (options.length() > 0) {
+                options.append(',');
+            }
+            options.append(c.kind).append('@').append(c.col + 1);
+        }
+        String state = "hp=" + hp + "/" + AbstractDungeon.player.maxHealth + ",gold=" + gold
+                + ",act=" + AbstractDungeon.actNum
+                + ",asc=" + AbstractDungeon.ascensionLevel;
+        decision = spirepilot.venture.VentureFusion.fuseMap(
+                decision, choices, Gameplay.activeOracle(), state);
+        spirepilot.venture.VentureTelemetry.record("map", options.toString(),
+                decision == null ? "NO_ADVICE" : decision.verdict.name(),
+                decision == null ? "L0" : decision.tier.name(),
+                decision == null ? "VISIBLE" : decision.infoSet.name(),
+                decision == null || decision.choice == null ? "-" : decision.choice.label(),
+                decision == null ? 0 : decision.confidence,
+                decision == null ? "" : decision.basis,
+                decision == null ? "" : decision.unknowns,
+                state);
+        String suffix = decision != null
+                && decision.infoSet == spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE_ORACLE
+                        ? "；含预读" : "；启发式";
+        if (decision == null || decision.verdict == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE) {
+            ventureMapText = "";
+        } else if (decision.verdict
+                == spirepilot.venture.VentureAdvisor.Verdict.INDISTINGUISHABLE) {
+            ventureMapText = "副驾驶建议：无法区分（" + decision.reason + suffix + "）";
+        } else if (decision.verdict == spirepilot.venture.VentureAdvisor.Verdict.WARN) {
+            String pick = decision.choice == null ? "" : decision.choice.label() + "，";
+            ventureMapText = "副驾驶建议：" + pick + decision.reason + suffix;
+        } else {
+            ventureMapText = "副驾驶建议：走 " + decision.choice.label() + "（"
+                    + decision.reason + suffix + "）";
+        }
+        ventureMapKey = AbstractDungeon.currMapNode;
+        ventureMapHp = hp;
+        ventureMapGold = gold;
+        return ventureMapText;
+    }
+
+    /**
+     * 2.0: campfire advice. Only visible facts (HP and which buttons the fire offers); the card to
+     * upgrade is deliberately not guessed. One band line, no click.
+     */
+    private static String campfireHint() {
+        try {
+            com.megacrit.cardcrawl.rooms.AbstractRoom room = AbstractDungeon.getCurrRoom();
+            if (!(room instanceof com.megacrit.cardcrawl.rooms.RestRoom)) {
+                return "";
+            }
+            com.megacrit.cardcrawl.rooms.RestRoom rest =
+                    (com.megacrit.cardcrawl.rooms.RestRoom) room;
+            com.megacrit.cardcrawl.rooms.CampfireUI ui = rest.campfireUI;
+            if (ui == null || ui.somethingSelected) {
+                return "";
+            }
+            int hp = AbstractDungeon.player.currentHealth;
+            int maxHp = AbstractDungeon.player.maxHealth;
+            if (room == ventureFireRoom && hp == ventureFireHp) {
+                return ventureFireText;
+            }
+            boolean canRest = false;
+            boolean canSmith = false;
+            try {
+                java.lang.reflect.Field f = com.megacrit.cardcrawl.rooms.CampfireUI.class
+                        .getDeclaredField("buttons");
+                f.setAccessible(true);
+                Object raw = f.get(ui);
+                if (raw instanceof java.util.List) {
+                    java.util.List<?> buttons = (java.util.List<?>) raw;
+                    for (int i = 0; i < buttons.size(); ++i) {
+                        Object o = buttons.get(i);
+                        if (o instanceof com.megacrit.cardcrawl.ui.campfire.RestOption) {
+                            canRest |= ((com.megacrit.cardcrawl.ui.campfire.RestOption) o).usable;
+                        } else if (o instanceof com.megacrit.cardcrawl.ui.campfire.SmithOption) {
+                            canSmith |= ((com.megacrit.cardcrawl.ui.campfire.SmithOption) o).usable;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // an unreadable button list means no advice, not a guess
+                canRest = false;
+                canSmith = false;
+            }
+            spirepilot.venture.VentureAdvisor.RoomDecision d =
+                    spirepilot.venture.VentureAdvisor.campfire(hp, maxHp, canRest, canSmith);
+            String state = "hp=" + hp + "/" + maxHp + ",act=" + AbstractDungeon.actNum
+                    + ",asc=" + AbstractDungeon.ascensionLevel
+                    + ",rest=" + canRest + ",smith=" + canSmith;
+            spirepilot.venture.VentureTelemetry.record("campfire", "休息,升级",
+                    d == null ? "NO_ADVICE" : d.verdict.name(),
+                    d == null ? "L0" : d.tier.name(), "VISIBLE",
+                    d == null || d.choice == null ? "-" : d.choice,
+                    d == null ? 0 : d.confidence,
+                    d == null ? "" : d.basis, d == null ? "" : d.unknowns, state);
+            if (d == null || d.verdict == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE) {
+                ventureFireText = "";
+            } else if (d.verdict
+                    == spirepilot.venture.VentureAdvisor.Verdict.INDISTINGUISHABLE) {
+                ventureFireText = "副驾驶建议：无法区分（" + d.reason + "；启发式）";
+            } else {
+                ventureFireText = "副驾驶建议：" + d.choice + "（" + d.reason + "；启发式）";
+            }
+            ventureFireRoom = room;
+            ventureFireHp = hp;
+            return ventureFireText;
+        } catch (Throwable t) {
             return "";
         }
-        return "副驾驶建议：走 " + decision.choice.label() + "（" + decision.reason + "）";
+    }
+
+    /**
+     * 2.0: shop advice. Purge when the deck has a real removal target; otherwise the best affordable
+     * card the benchmark table actually covers. Relics/potions are never recommended because there
+     * is no evidence for them. One band line, no purchase.
+     */
+    private static String shopHint() {
+        try {
+            com.megacrit.cardcrawl.shop.ShopScreen s = AbstractDungeon.shopScreen;
+            if (s == null || !s.isActive) {
+                return "";
+            }
+            int gold = AbstractDungeon.player.gold;
+            if (s == ventureShopKey && gold == ventureShopGold) {
+                return ventureShopText;
+            }
+            int curses = 0;
+            int strikes = 0;
+            java.util.List<AbstractCard> deck = AbstractDungeon.player.masterDeck.group;
+            for (int i = 0; i < deck.size(); ++i) {
+                AbstractCard c = deck.get(i);
+                if (c == null) {
+                    continue;
+                }
+                if (c.type == AbstractCard.CardType.CURSE) {
+                    ++curses;
+                }
+                if (c.cardID != null && c.cardID.startsWith("Strike")) {
+                    ++strikes;
+                }
+            }
+            int purgeCost = com.megacrit.cardcrawl.shop.ShopScreen.actualPurgeCost;
+            boolean purgeWorth = s.purgeAvailable && (curses > 0 || strikes > 3);
+            int purgeTargets = curses > 0 ? curses : strikes;
+            java.util.List<spirepilot.venture.VentureAdvisor.Purchase> purchases =
+                    new java.util.ArrayList<spirepilot.venture.VentureAdvisor.Purchase>();
+            Gameplay.addShopPurchases(purchases, s.coloredCards);
+            Gameplay.addShopPurchases(purchases, s.colorlessCards);
+            boolean usedOracle = false;
+            for (spirepilot.venture.VentureAdvisor.Purchase p : purchases) {
+                if (p.score > 0) {
+                    usedOracle = true;
+                    break;
+                }
+            }
+            spirepilot.venture.VentureAdvisor.RoomDecision d =
+                    spirepilot.venture.VentureAdvisor.shop(gold, purgeCost, purgeWorth,
+                            purgeTargets, purchases);
+            StringBuilder options = new StringBuilder();
+            options.append("purge:").append(purgeCost);
+            for (spirepilot.venture.VentureAdvisor.Purchase p : purchases) {
+                options.append(',').append(p.id).append(':').append(p.price);
+            }
+            String state = "hp=" + AbstractDungeon.player.currentHealth + "/"
+                    + AbstractDungeon.player.maxHealth + ",gold=" + gold
+                    + ",deck=" + deck.size() + ",act=" + AbstractDungeon.actNum
+                    + ",asc=" + AbstractDungeon.ascensionLevel
+                    + ",purge=" + s.purgeAvailable + "/" + purgeCost;
+            spirepilot.venture.VentureTelemetry.record("shop", options.toString(),
+                    d == null ? "NO_ADVICE" : d.verdict.name(),
+                    d == null ? "L0" : d.tier.name(),
+                    usedOracle ? "VISIBLE_ORACLE" : "VISIBLE",
+                    d == null || d.choice == null ? "-" : d.choice,
+                    d == null ? 0 : d.confidence,
+                    d == null ? "" : d.basis, d == null ? "" : d.unknowns, state);
+            if (d == null || d.verdict == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE) {
+                ventureShopText = "";
+            } else if (d.verdict
+                    == spirepilot.venture.VentureAdvisor.Verdict.INDISTINGUISHABLE) {
+                ventureShopText = "副驾驶建议：无法区分（" + d.reason + "；启发式）";
+            } else if (d.choice == null) {
+                ventureShopText = "副驾驶建议：不买，攒钱（" + d.reason + "）";
+            } else if ("删牌".equals(d.choice)) {
+                ventureShopText = "副驾驶建议：删一张牌（" + d.reason + "；启发式）";
+            } else {
+                ventureShopText = "副驾驶建议：买 " + d.choice + "（" + d.reason + "；"
+                        + d.tier.name() + "）";
+            }
+            ventureShopKey = s;
+            ventureShopGold = gold;
+            return ventureShopText;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static void addShopPurchases(
+            java.util.List<spirepilot.venture.VentureAdvisor.Purchase> out,
+            java.util.List<AbstractCard> cards) {
+        if (cards == null) {
+            return;
+        }
+        for (int i = 0; i < cards.size(); ++i) {
+            AbstractCard c = cards.get(i);
+            if (c == null || c.price <= 0) {
+                continue;
+            }
+            spirepilot.venture.bench.BenchmarkTable.Entry e =
+                    spirepilot.venture.TableOracle.forPlayer().table().get(
+                            c.cardID, AbstractDungeon.actNum, AbstractDungeon.ascensionLevel);
+            spirepilot.venture.VentureAdvisor.Tier tier =
+                    spirepilot.venture.VentureAdvisor.Tier.L0;
+            double score = 0;
+            if (e != null) {
+                score = e.preferenceScore();
+                tier = "L1b".equalsIgnoreCase(e.tier)
+                        ? spirepilot.venture.VentureAdvisor.Tier.L1B
+                        : spirepilot.venture.VentureAdvisor.Tier.L1A;
+            }
+            out.add(new spirepilot.venture.VentureAdvisor.Purchase(c.cardID,
+                    c.name + (c.upgraded ? "+" : ""), c.price, score, tier));
+        }
     }
 
     private static String roomKind(com.megacrit.cardcrawl.rooms.AbstractRoom room) {
@@ -3005,7 +3386,7 @@ public final class Gameplay {
         if (room instanceof com.megacrit.cardcrawl.rooms.EventRoom) {
             return "事件";
         }
-        if (room instanceof com.megacrit.cardcrawl.rooms.BossRoom) {
+        if (room instanceof com.megacrit.cardcrawl.rooms.MonsterRoomBoss) {
             return "Boss";
         }
         if (room instanceof com.megacrit.cardcrawl.rooms.MonsterRoom) {
@@ -5921,6 +6302,53 @@ public final class Gameplay {
         }
     }
 
+    /** P2: the fight about to start is the "next fight" a card-reward prediction refers to. */
+    private static void noteCalibrationFightStart() {
+        try {
+            com.megacrit.cardcrawl.characters.AbstractPlayer p =
+                    com.megacrit.cardcrawl.dungeons.AbstractDungeon.player;
+            if (p == null) {
+                return;
+            }
+            spirepilot.venture.VentureCalibration.noteFightStart(p.currentHealth,
+                    com.megacrit.cardcrawl.dungeons.AbstractDungeon.actNum,
+                    Gameplay.roomKind(com.megacrit.cardcrawl.dungeons.AbstractDungeon.getCurrRoom()));
+        } catch (Throwable ignored) {
+            // calibration is telemetry: it must never break the game loop
+        }
+    }
+
+    /**
+     * P2: resolve the prediction against the fight that just ended. {@code followed} is measured on
+     * the master deck, not assumed from the advice: an advice nobody took is a different sample and
+     * must not be mixed into the table's accuracy.
+     */
+    private static void noteCalibrationFightEnd() {
+        try {
+            com.megacrit.cardcrawl.characters.AbstractPlayer p =
+                    com.megacrit.cardcrawl.dungeons.AbstractDungeon.player;
+            if (p == null) {
+                return;
+            }
+            String cardId = spirepilot.venture.VentureCalibration.pendingCard();
+            boolean followed = false;
+            if (cardId != null && p.masterDeck != null && p.masterDeck.group != null) {
+                for (int i = 0; i < p.masterDeck.group.size(); ++i) {
+                    com.megacrit.cardcrawl.cards.AbstractCard c = p.masterDeck.group.get(i);
+                    if (c != null && cardId.equals(c.cardID)) {
+                        followed = true;
+                        break;
+                    }
+                }
+            }
+            boolean won = "胜利".equals(Gameplay.fightOutcome());
+            spirepilot.venture.VentureCalibration.noteFightEnd(won, p.currentHealth, p.maxHealth,
+                    followed);
+        } catch (Throwable ignored) {
+            // telemetry only
+        }
+    }
+
     /**
      * Harness hook (B85): has the mod latched "in combat" yet? The first tick on a freshly built
      * board clears the slate and only the NEXT one flips this on, and that flip also nulls the plan
@@ -6354,6 +6782,16 @@ public final class Gameplay {
     /** Probe hook (S350): why the plan was invalidated. */
     public static String planDivergedWhyForTest() {
         return divergedWhy;
+    }
+
+    /** Probe hook (S358): install a fake oracle; null restores the unavailable default. */
+    public static void setVentureOracleForTest(spirepilot.venture.VentureOracle oracle) {
+        // null restores the by-character auto-selection (vanilla / 字修 table).
+        ventureOracle = oracle;
+    }
+
+    private static spirepilot.venture.VentureOracle activeOracle() {
+        return ventureOracle != null ? ventureOracle : spirepilot.venture.TableOracle.forPlayer();
     }
 
     /** Probe hook (S347): the live numbers the lethal-end-turn vote reads. */

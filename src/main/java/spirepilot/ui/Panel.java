@@ -484,6 +484,56 @@ public final class Panel {
     }
 
     /**
+     * A1/A4: one compact band for a venture hint while the combat panel is not drawn.
+     *
+     * <p>The combat panel is deliberately invisible outside a fight (Hud's PhaseGate check), so the
+     * card-reward and map hints need their own surface. Read-only text: no buttons, no cursor, no
+     * plan state.
+     */
+    public static void renderVenture(SpriteBatch sb, String hint) {
+        if (hint == null || hint.isEmpty()) {
+            return;
+        }
+        try {
+            float scale = Settings.scale;
+            boolean wasDrawing = sb.isDrawing();
+            Color oldBatch = new Color(sb.getColor());
+            BitmapFont font = FontHelper.topPanelInfoFont != null ? FontHelper.topPanelInfoFont
+                    : FontHelper.buttonLabelFont;
+            if (font == null) {
+                return;
+            }
+            Color oldFont = font.getColor() == null ? Color.WHITE : new Color(font.getColor());
+            if (!wasDrawing) {
+                sb.begin();
+            }
+            try {
+                float x = PanelLayout.x0(Settings.WIDTH, scale);
+                float top = PanelLayout.y0(Settings.HEIGHT, scale);
+                float w = PanelLayout.width(scale);
+                float h = PanelLayout.headerHeight(scale);
+                float pad = PanelLayout.pad(scale);
+                fill(sb, x, top - h, w, h, 0.067f, 0.094f, 0.137f, 0.94f);
+                stroke(sb, x, top - h, w, h, 0.376f, 0.573f, 0.800f, 0.48f);
+                sb.setColor(Color.WHITE);
+                textFit(sb, font, hint, x + pad,
+                        lineTop(top - h, h, MICRO_SCALE, scale), MICRO_SCALE,
+                        w - 2.0f * pad, 0.918f, 0.949f, 0.988f, 1.0f);
+            } finally {
+                font.setColor(oldFont);
+                sb.setColor(oldBatch);
+                if (!wasDrawing) {
+                    sb.end();
+                }
+            }
+        } catch (Throwable t) {
+            if (failures++ == 0) {
+                Log.error("panel venture render failed", t);
+            }
+        }
+    }
+
+    /**
      * The only thing drawn while the overlay is hidden (P2-10): a tab that brings it back.
      *
      * <p>Before this, hiding the panel was one-way for a mouse-only player -- the F11 hotkey was the

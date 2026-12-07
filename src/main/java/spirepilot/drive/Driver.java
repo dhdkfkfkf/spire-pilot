@@ -3316,6 +3316,50 @@ public final class Driver {
         return false;
     }
 
+    /**
+     * P3: take one card from a PLAIN post-combat reward, through the same private
+     * {@code acquireCard} the click handler calls. Draft / Discovery / choose-one / Codex screens
+     * are refused: they are combat choices or multi-step flows, not a single reward pick.
+     *
+     * <p>Reflection is unavoidable (the method is private); every precondition is checked before
+     * invoking it, and a refused screen returns false rather than guessing.
+     */
+    public static boolean takeCardReward(com.megacrit.cardcrawl.cards.AbstractCard card) {
+        try {
+            if (card == null || AbstractDungeon.screen
+                    != AbstractDungeon.CurrentScreen.CARD_REWARD) {
+                return false;
+            }
+            com.megacrit.cardcrawl.screens.CardRewardScreen r = AbstractDungeon.cardRewardScreen;
+            if (r == null || r.rewardGroup == null || !r.rewardGroup.contains(card)) {
+                return false;
+            }
+            if (r.rItem == null || r.hasTakenAll) {
+                return false; // already resolved, or not a reward screen
+            }
+            if (r.rItem.type
+                    != com.megacrit.cardcrawl.rewards.RewardItem.RewardType.CARD) {
+                return false; // an event/shop flow that happens to reuse the screen
+            }
+            if (rewardFlag(r, "draft") || rewardFlag(r, "discovery")
+                    || rewardFlag(r, "chooseOne") || rewardFlag(r, "codex")) {
+                refused("not-offered", "this card screen is not a plain reward: "
+                        + cardRewardSummary());
+                return false;
+            }
+            java.lang.reflect.Method acquire =
+                    com.megacrit.cardcrawl.screens.CardRewardScreen.class
+                            .getDeclaredMethod("acquireCard",
+                                    com.megacrit.cardcrawl.cards.AbstractCard.class);
+            acquire.setAccessible(true);
+            acquire.invoke(r, card);
+            return r.hasTakenAll || !r.rewardGroup.contains(card);
+        } catch (Throwable t) {
+            Log.info("takeCardReward: the engine refused the pick (" + t + ")");
+            return false;
+        }
+    }
+
     /** B219: one best-effort click on the SkipCardButton; true when that closed the screen. */
     private static boolean clickSkipButton(com.megacrit.cardcrawl.screens.CardRewardScreen r) {
         try {

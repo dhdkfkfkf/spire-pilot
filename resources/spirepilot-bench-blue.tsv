@@ -1,0 +1,123 @@
+# cardId	act	asc	fights	wins	controlWins	hpDelta	hpCi	tier
+Aggregate	1	20	6	5	6	0.33	2.07	L1a
+All For One	1	20	6	5	6	0.33	9.69	L1a
+Amplify	1	20	6	5	6	0.83	3.73	L1a
+Apotheosis	1	20	6	6	6	-8.67	14.27	L1a
+Auto Shields	1	20	6	6	6	-3.00	3.75	L1a
+Ball Lightning	1	20	6	6	6	-5.50	7.04	L1a
+Bandage Up	1	20	6	6	6	-2.00	9.04	L1a
+Barrage	1	20	6	5	6	3.50	5.15	L1a
+Beam Cell	1	20	6	5	6	-2.83	5.64	L1a
+BecomeAlmighty	1	20	6	6	6	-4.33	5.42	L1a
+Beta	1	20	6	5	6	1.17	8.62	L1a
+Biased Cognition	1	20	6	6	6	-5.00	10.27	L1a
+Bite	1	20	6	6	6	-6.50	5.81	L1a
+Blind	1	20	6	5	6	-5.83	8.83	L1a
+Blizzard	1	20	6	5	6	0.83	3.56	L1a
+BootSequence	1	20	6	5	5	-4.00	7.08	L1a
+Buffer	1	20	6	6	6	1.33	10.89	L1a
+Capacitor	1	20	6	5	6	1.50	2.47	L1a
+Chaos	1	20	6	6	6	-1.17	8.41	L1a
+Chill	1	20	6	5	6	1.17	2.50	L1a
+Chrysalis	1	20	6	6	6	-1.17	3.30	L1a
+Cold Snap	1	20	6	6	6	-3.67	7.26	L1a
+Compile Driver	1	20	6	5	6	1.17	11.09	L1a
+Conserve Battery	1	20	6	6	6	-2.67	3.74	L1a
+Consume	1	20	6	5	6	2.00	4.20	L1a
+Coolheaded	1	20	6	4	6	0.67	1.65	L1a
+Core Surge	1	20	6	5	6	-6.17	11.32	L1a
+Creative AI	1	20	6	4	5	3.17	7.02	L1a
+Dark Shackles	1	20	6	6	6	-6.17	8.83	L1a
+Darkness	1	20	6	6	6	-1.50	5.49	L1a
+Deep Breath	1	20	6	6	6	-2.33	4.68	L1a
+Defragment	1	20	6	6	6	2.00	4.05	L1a
+Discovery	1	20	6	5	6	-3.67	7.26	L1a
+Doom and Gloom	1	20	6	6	6	-5.17	10.18	L1a
+Double Energy	1	20	6	4	6	3.50	6.93	L1a
+Dramatic Entrance	1	20	6	6	6	-1.17	6.78	L1a
+Echo Form	1	20	6	5	6	-0.83	1.06	L1a
+Electrodynamics	1	20	6	6	6	-2.83	5.64	L1a
+Enlightenment	1	20	6	5	6	2.00	3.16	L1a
+Expunger	1	20	6	5	6	3.50	6.93	L1a
+FTL	1	20	6	6	6	-1.50	4.52	L1a
+FameAndFortune	1	20	6	5	6	-1.50	3.11	L1a
+Finesse	1	20	6	5	6	-4.00	5.64	L1a
+Fission	1	20	6	4	6	-4.00	7.08	L1a
+Flash of Steel	1	20	6	5	6	-4.00	7.08	L1a
+Force Field	1	20	6	6	6	0.17	5.34	L1a
+Forethought	1	20	6	5	6	-2.33	6.04	L1a
+Fusion	1	20	6	6	6	0.17	9.42	L1a
+Gash	1	20	6	6	6	-3.17	6.29	L1a
+Genetic Algorithm	1	20	6	4	6	2.00	4.38	L1a
+Ghostly	1	20	6	6	6	-1.50	3.11	L1a
+Glacier	1	20	6	4	6	-2.17	5.73	L1a
+Go for the Eyes	1	20	6	5	6	-1.00	1.01	L1a
+Good Instincts	1	20	6	5	6	-0.83	1.47	L1a
+HandOfGreed	1	20	6	6	6	-4.67	6.91	L1a
+Heatsinks	1	20	6	4	6	0.17	4.92	L1a
+Hello World	1	20	6	5	6	1.67	10.49	L1a
+Hologram	1	20	6	4	6	2.67	7.26	L1a
+Hyperbeam	1	20	6	6	6	-5.17	5.95	L1a
+Impatience	1	20	6	6	6	-1.83	5.12	L1a
+Insight	1	20	6	6	6	-1.50	4.52	L1a
+J.A.X.	1	20	6	5	6	0.33	2.80	L1a
+Jack Of All Trades	1	20	6	5	6	-2.67	6.67	L1a
+Leap	1	20	6	4	6	1.17	4.37	L1a
+LiveForever	1	20	6	5	6	-4.00	4.50	L1a
+Lockon	1	20	6	6	5	-3.50	9.16	L1a
+Loop	1	20	6	5	6	0.00	7.64	L1a
+Machine Learning	1	20	6	6	6	1.67	3.42	L1a
+Madness	1	20	6	4	6	-3.67	5.32	L1a
+Magnetism	1	20	6	6	6	-3.83	9.79	L1a
+Master of Strategy	1	20	6	5	6	-4.00	4.64	L1a
+Mayhem	1	20	6	6	6	-0.83	7.04	L1a
+Melter	1	20	6	6	6	-2.67	6.67	L1a
+Metamorphosis	1	20	6	6	6	-2.00	4.05	L1a
+Meteor Strike	1	20	6	5	6	-1.17	5.91	L1a
+Mind Blast	1	20	6	6	6	2.17	6.87	L1a
+Miracle	1	20	6	4	5	-0.83	1.06	L1a
+Multi-Cast	1	20	6	5	6	-2.33	3.84	L1a
+Omega	1	20	6	6	6	-10.67	15.86	L1a
+Panacea	1	20	6	6	6	-6.83	8.97	L1a
+Panache	1	20	6	5	6	1.17	1.92	L1a
+PanicButton	1	20	6	6	6	-4.67	9.20	L1a
+Purity	1	20	6	5	6	5.17	10.18	L1a
+Rainbow	1	20	6	6	6	-6.00	6.85	L1a
+Reboot	1	20	6	5	6	0.83	1.92	L1a
+Rebound	1	20	6	6	6	-2.67	4.49	L1a
+Recycle	1	20	6	6	6	-2.33	4.68	L1a
+Redo	1	20	6	5	6	2.50	5.00	L1a
+Reinforced Body	1	20	6	5	6	3.00	9.21	L1a
+Reprogram	1	20	6	4	6	3.17	7.02	L1a
+Rip and Tear	1	20	6	6	5	-4.83	7.24	L1a
+RitualDagger	1	20	6	6	6	-4.50	6.93	L1a
+Sadistic Nature	1	20	6	4	6	3.50	6.93	L1a
+Safety	1	20	6	5	6	1.17	9.61	L1a
+Scrape	1	20	6	6	6	-1.33	5.70	L1a
+Secret Technique	1	20	6	6	6	-1.50	5.49	L1a
+Secret Weapon	1	20	6	6	6	-2.33	6.99	L1a
+Seek	1	20	6	5	6	-0.50	10.90	L1a
+Self Repair	1	20	6	5	6	2.50	9.91	L1a
+Shiv	1	20	6	5	6	-2.83	3.73	L1a
+Skim	1	20	6	5	6	2.33	5.40	L1a
+Smite	1	20	6	6	6	-0.50	1.41	L1a
+Stack	1	20	6	5	5	1.33	3.46	L1a
+Static Discharge	1	20	6	6	6	-1.83	5.87	L1a
+Steam	1	20	6	5	6	-4.67	7.26	L1a
+Steam Power	1	20	6	5	5	-1.67	1.65	L1a
+Storm	1	20	6	5	6	2.50	11.99	L1a
+Streamline	1	20	6	6	6	-3.17	6.29	L1a
+Sunder	1	20	6	6	6	-4.67	9.20	L1a
+Sweeping Beam	1	20	6	5	6	-0.33	4.10	L1a
+Swift Strike	1	20	6	6	6	-3.17	6.29	L1a
+Tempest	1	20	6	6	6	-2.00	6.38	L1a
+The Bomb	1	20	6	5	6	-2.00	15.38	L1a
+Thinking Ahead	1	20	6	4	6	1.83	5.64	L1a
+ThroughViolence	1	20	6	6	6	-5.17	5.95	L1a
+Thunder Strike	1	20	6	6	6	-2.33	4.68	L1a
+Transmutation	1	20	6	6	6	-7.00	8.63	L1a
+Trip	1	20	6	6	6	-2.33	4.68	L1a
+Turbo	1	20	6	6	6	-2.33	6.99	L1a
+Undo	1	20	6	6	6	-2.83	4.42	L1a
+Violence	1	20	6	5	6	-2.00	4.05	L1a
+White Noise	1	20	6	5	6	-4.17	7.02	L1a

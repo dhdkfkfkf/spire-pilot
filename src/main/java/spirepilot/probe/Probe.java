@@ -9600,14 +9600,641 @@ public final class Probe {
                     Log.info("  S355: choice=" + (pick.choice == null ? "-" : pick.choice.cardID)
                             + " conf=" + pick.confidence + " reason='" + pick.reason
                             + "' skip=" + (skip.choice == null));
-                    Probe.check(pick.choice != null && "Bludgeon".equals(pick.choice.cardID),
+                    Probe.check(pick.choice != null && "Bludgeon".equals(pick.choice.cardID)
+                                    && pick.verdict == spirepilot.venture.VentureAdvisor.Verdict.PREFER,
                             "S355 a rare attack outranks a common strike/defend", "");
-                    Probe.check(pick.confidence >= 50 && !pick.reason.isEmpty(),
-                            "S355 the advice carries a reason and a confidence", pick.reason);
-                    Probe.check(skip.choice == null,
+                    Probe.check(pick.confidence >= 50 && !pick.reason.isEmpty()
+                                    && pick.tier == spirepilot.venture.VentureAdvisor.Tier.L0
+                                    && !pick.basis.isEmpty() && !pick.unknowns.isEmpty(),
+                            "S355 the advice carries a reason, a tier and its unknowns", pick.reason);
+                    Probe.check(skip.isSkip() && skip.verdict
+                                    == spirepilot.venture.VentureAdvisor.Verdict.PREFER,
                             "S355 a curse is never recommended (skip instead)", "");
                 } catch (Throwable t) {
                     Probe.check(false, "S355 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S357 P0: advice can say indistinguishable or no advice, and carries its basis",
+                new Runnable(){
+            @Override
+            public void run() {
+                // P0: the recommendation is allowed to refuse to rank. A near-tie is not a pick,
+                // an empty screen is not advice, and every verdict names its basis and unknowns.
+                try {
+                    AbstractCard strike = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Strike_R");
+                    AbstractCard defend = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Defend_R");
+                    spirepilot.venture.DeckSummary deck = spirepilot.venture.DeckSummary.of(
+                            Arrays.asList(strike, defend));
+                    spirepilot.venture.VentureAdvisor.Decision tie =
+                            spirepilot.venture.VentureAdvisor.cardReward(
+                                    Arrays.asList(strike, defend), deck);
+                    spirepilot.venture.VentureAdvisor.Decision empty =
+                            spirepilot.venture.VentureAdvisor.cardReward(
+                                    new java.util.ArrayList<AbstractCard>(), deck);
+                    spirepilot.venture.VentureAdvisor.MapChoice normalA =
+                            new spirepilot.venture.VentureAdvisor.MapChoice(2, 0, "普通");
+                    spirepilot.venture.VentureAdvisor.MapChoice normalB =
+                            new spirepilot.venture.VentureAdvisor.MapChoice(2, 1, "普通");
+                    spirepilot.venture.VentureAdvisor.MapDecision mapTie =
+                            spirepilot.venture.VentureAdvisor.mapChoice(
+                                    Arrays.asList(normalA, normalB), 70, 80, 50);
+                    spirepilot.venture.VentureAdvisor.MapDecision mapEmpty =
+                            spirepilot.venture.VentureAdvisor.mapChoice(
+                                    new java.util.ArrayList<spirepilot.venture.VentureAdvisor.MapChoice>(),
+                                    70, 80, 50);
+                    Log.info("  S357: tie=" + tie.verdict + "/" + tie.confidence
+                            + " empty=" + empty.verdict + " mapTie=" + mapTie.verdict
+                            + " mapEmpty=" + mapEmpty.verdict + " skip=" + tie.isSkip());
+                    Probe.check(tie.verdict
+                                    == spirepilot.venture.VentureAdvisor.Verdict.INDISTINGUISHABLE
+                                    && tie.choice == null && !tie.isSkip(),
+                            "S357 a near-tie is INDISTINGUISHABLE, not a forced pick or a skip", "");
+                    Probe.check(empty.verdict
+                                    == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE,
+                            "S357 an empty screen is NO_ADVICE", "");
+                    Probe.check(mapTie.verdict
+                                    == spirepilot.venture.VentureAdvisor.Verdict.INDISTINGUISHABLE
+                                    && mapEmpty.verdict
+                                            == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE,
+                            "S357 the map advice uses the same verdicts", "");
+                    Probe.check(!tie.basis.isEmpty() && !tie.unknowns.isEmpty()
+                                    && tie.tier == spirepilot.venture.VentureAdvisor.Tier.L0,
+                            "S357 the verdict names its basis, unknowns and tier", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S357 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S358 P4: a reliable oracle may break a tie or veto, an unreliable one is ignored",
+                new Runnable(){
+            @Override
+            public void run() {
+                // P4: the visible advice is the backbone. A reliable oracle may break a tie or
+                // flag a catastrophe; it may not silently flip a large-margin visible pick, and an
+                // unreliable oracle changes nothing. The info-set is recorded on every fused answer.
+                try {
+                    AbstractCard strike = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Strike_R");
+                    AbstractCard defend = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Defend_R");
+                    AbstractCard bludgeon = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Bludgeon");
+                    java.util.List<AbstractCard> opts = Arrays.asList(strike, defend, bludgeon);
+                    spirepilot.venture.DeckSummary deck = spirepilot.venture.DeckSummary.of(
+                            Arrays.asList(strike, defend));
+                    spirepilot.venture.VentureAdvisor.Decision tie =
+                            spirepilot.venture.VentureAdvisor.cardReward(
+                                    Arrays.asList(strike, defend), deck);
+                    spirepilot.venture.VentureOracle prefers = new spirepilot.venture.VentureOracle() {
+                        @Override
+                        public boolean reliable() {
+                            return true;
+                        }
+
+                        @Override
+                        public spirepilot.venture.VentureOracle.Evaluation evaluate(String kind, java.util.List<String> options,
+                                                   String state) {
+                            return spirepilot.venture.VentureOracle.Evaluation.prefer("Bludgeon", 80, "下一场精英需要爆发");
+                        }
+                    };
+                    spirepilot.venture.VentureOracle veto = new spirepilot.venture.VentureOracle() {
+                        @Override
+                        public boolean reliable() {
+                            return true;
+                        }
+
+                        @Override
+                        public spirepilot.venture.VentureOracle.Evaluation evaluate(String kind, java.util.List<String> options,
+                                                   String state) {
+                            return spirepilot.venture.VentureOracle.Evaluation.veto("下一层精英打不过");
+                        }
+                    };
+                    spirepilot.venture.VentureOracle unreliable = new spirepilot.venture.VentureOracle() {
+                        @Override
+                        public boolean reliable() {
+                            return false;
+                        }
+
+                        @Override
+                        public spirepilot.venture.VentureOracle.Evaluation evaluate(String kind, java.util.List<String> options,
+                                                   String state) {
+                            return spirepilot.venture.VentureOracle.Evaluation.prefer("Defend_R", 90, "不应被使用");
+                        }
+                    };
+                    spirepilot.venture.VentureAdvisor.Decision fused =
+                            spirepilot.venture.VentureFusion.fuseCard(tie, opts, prefers, "hp=70/80");
+                    spirepilot.venture.VentureAdvisor.Decision vetoed =
+                            spirepilot.venture.VentureFusion.fuseCard(tie, opts, veto, "hp=70/80");
+                    spirepilot.venture.VentureAdvisor.Decision ignored =
+                            spirepilot.venture.VentureFusion.fuseCard(tie, opts, unreliable, "hp=70/80");
+                    Log.info("  S358: fused=" + (fused.choice == null ? "-" : fused.choice.cardID)
+                            + "/" + fused.verdict + "/" + fused.infoSet
+                            + " veto=" + vetoed.verdict + "/" + vetoed.infoSet
+                            + " ignored=" + ignored.verdict + "/" + ignored.infoSet);
+                    Probe.check(fused.choice != null && "Bludgeon".equals(fused.choice.cardID)
+                                    && fused.verdict == spirepilot.venture.VentureAdvisor.Verdict.PREFER
+                                    && fused.infoSet
+                                            == spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE_ORACLE,
+                            "S358 a reliable oracle breaks a visible tie and the info-set is declared",
+                            "");
+                    Probe.check(vetoed.verdict == spirepilot.venture.VentureAdvisor.Verdict.WARN
+                                    && vetoed.infoSet
+                                            == spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE_ORACLE,
+                            "S358 a responsible veto is a WARN, not a silent pick", "");
+                    Probe.check(ignored.verdict == tie.verdict
+                                    && ignored.infoSet
+                                            == spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE,
+                            "S358 an unreliable oracle changes nothing", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S358 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S359 P1: benchmark metrics, table coverage, and the table oracle's refusal",
+                new Runnable(){
+            @Override
+            public void run() {
+                // P1: A3 is an OFFLINE harness (a live run refuses synthetic combat). The runtime
+                // oracle only reads a precomputed table, and partial coverage is no advice.
+                try {
+                    double wr = spirepilot.venture.bench.BenchmarkMetrics.winRate(3, 4);
+                    double[] ci = spirepilot.venture.bench.BenchmarkMetrics.wilson(5, 5);
+                    boolean noSample = spirepilot.venture.bench.BenchmarkMetrics.wilson(0, 0)[1] == 0;
+                    String tsv = "Bludgeon\t1\t20\t10\t7\t5\t2.0\t1.5\tL1b\n"
+                            + "Strike_R\t1\t20\t10\t3\t5\t6.0\t2.0\tL1a\n"
+                            + "Defend_R\t1\t20\t10\t4\t5\t4.0\t2.0\tL1a\n";
+                    spirepilot.venture.bench.BenchmarkTable table =
+                            spirepilot.venture.bench.BenchmarkTable.load(
+                                    new java.io.ByteArrayInputStream(
+                                            tsv.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                    spirepilot.venture.TableOracle oracle = new spirepilot.venture.TableOracle(table);
+                    spirepilot.venture.VentureOracle.Evaluation one =
+                            oracle.evaluate("card_reward", Arrays.asList("Bludgeon"), "act=1,asc=20");
+                    spirepilot.venture.VentureOracle.Evaluation partial =
+                            oracle.evaluate("card_reward", Arrays.asList("Bludgeon", "Regret"),
+                                    "act=1,asc=20");
+                    spirepilot.venture.VentureOracle.Evaluation full =
+                            oracle.evaluate("card_reward", Arrays.asList("Bludgeon", "Strike_R"),
+                                    "act=1,asc=20");
+                    boolean fixtures = !spirepilot.venture.bench.BenchmarkLibrary.forAct(1).isEmpty()
+                            && !spirepilot.venture.bench.BenchmarkLibrary.forTier(
+                                    spirepilot.venture.bench.BenchmarkFixture.Tier.ELITE).isEmpty();
+                    Log.info("  S359: wr=" + wr + " ci=" + java.util.Arrays.toString(ci)
+                            + " noSample=" + noSample + " table=" + table.size()
+                            + " one=" + one.available + "/" + one.preferred
+                            + " partial=" + partial.available
+                            + " full=" + full.available + "/" + full.preferred
+                            + " fixtures=" + fixtures);
+                    Probe.check(Math.abs(wr - 0.75) < 1e-9 && ci[0] > 0.5 && noSample,
+                            "S359 the proportion and Wilson interval are sane", "");
+                    Probe.check(fixtures, "S359 the fixture library covers act 1 and the elite tier", "");
+                    Probe.check(table.size() == 3 && oracle.reliable(),
+                            "S359 the TSV table loads and makes the oracle reliable", "");
+                    Probe.check(one.available && "Bludgeon".equals(one.preferred),
+                            "S359 a fully covered option is preferred", "");
+                    Probe.check(!partial.available,
+                            "S359 partial coverage is no advice, not an average", "");
+                    Probe.check(full.available && "Bludgeon".equals(full.preferred),
+                            "S359 the best covered card wins", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S359 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S360 P1b: the offline harness writes a table the runtime can load",
+                new Runnable(){
+            @Override
+            public void run() {
+                // P1b/P1c: harness -> TSV -> BenchmarkTable. A live run refuses synthetic combat,
+                // so this runs at the main menu. Default is a fast smoke; pass
+                // -Dspirepilot.bench.full=true (run.ps1 -JavaArgs) to run the full act-1 matrix.
+                try {
+                    boolean full = Boolean.getBoolean("spirepilot.bench.full");
+                    java.util.List<spirepilot.venture.bench.BenchmarkHarness.Comparison> rows =
+                            new java.util.ArrayList<spirepilot.venture.bench.BenchmarkHarness.Comparison>();
+                    java.io.File out;
+                    int expected;
+                    if (full) {
+                        int act = Integer.getInteger("spirepilot.bench.act", 1);
+                        java.util.ArrayList<spirepilot.venture.bench.BenchmarkFixture> fixtures =
+                                new java.util.ArrayList<spirepilot.venture.bench.BenchmarkFixture>();
+                        for (spirepilot.venture.bench.BenchmarkFixture f
+                                : spirepilot.venture.bench.BenchmarkLibrary.forAct(act)) {
+                            fixtures.add(f);
+                        }
+                        String profileId = System.getProperty("spirepilot.bench.profile", "vanilla");
+                        spirepilot.venture.bench.BenchmarkProfile profile =
+                                spirepilot.venture.bench.BenchmarkProfile.byId(profileId);
+                        java.util.List<String> candidates =
+                                spirepilot.venture.bench.BenchmarkMatrix.candidatesFor(profile);
+                        int seedCount = Integer.getInteger("spirepilot.bench.seeds", 2);
+                        long[] seeds = spirepilot.venture.bench.BenchmarkMetrics.seeds(
+                                9336L, seedCount);
+                        Log.info("bench profile=" + profile.id + " cards=" + candidates.size()
+                                + " seeds=" + seedCount + " deck=" + profile.starterDeck.length);
+                        final int[] done = {0};
+                        final int total = candidates.size();
+                        final long started = System.currentTimeMillis();
+                        spirepilot.venture.bench.BenchmarkHarness.Progress progress =
+                                new spirepilot.venture.bench.BenchmarkHarness.Progress() {
+                                    @Override
+                                    public void onCard(String cardId, int fights) {
+                                        ++done[0];
+                                        if (done[0] % 5 == 0 || done[0] == total) {
+                                            Log.info("bench: " + done[0] + "/" + total + " " + cardId
+                                                    + " fights=" + fights + " elapsed="
+                                                    + ((System.currentTimeMillis() - started) / 1000)
+                                                    + "s");
+                                        }
+                                    }
+                                };
+                        rows = spirepilot.venture.bench.BenchmarkMatrix.runPooled(
+                                fixtures, profile.starterDeck, profile.relics,
+                                candidates, seeds, 800L, progress);
+                        String tableName = profile.tableResource.substring(1);
+                        if (act != 1) {
+                            tableName = tableName.replace(".tsv", "-a" + act + ".tsv");
+                        }
+                        out = new java.io.File(System.getProperty("user.home"),
+                                "spire-pilot/" + tableName);
+                        expected = candidates.size();
+                    } else {
+                        spirepilot.venture.bench.BenchmarkFixture fixture =
+                                spirepilot.venture.bench.BenchmarkLibrary.forAct(1).get(0);
+                        long[] seeds = spirepilot.venture.bench.BenchmarkMetrics.seeds(9336L, 1);
+                        rows.add(spirepilot.venture.bench.BenchmarkHarness.runInsertion(
+                                fixture, spirepilot.venture.bench.BenchmarkDecks.ACT1_BASE,
+                                "Bludgeon", seeds, 800L));
+                        rows.add(spirepilot.venture.bench.BenchmarkHarness.runInsertion(
+                                fixture, spirepilot.venture.bench.BenchmarkDecks.ACT1_BASE,
+                                "Uppercut", seeds, 800L));
+                        out = new java.io.File(System.getProperty("user.home"),
+                                "spire-pilot/bench-smoke.tsv");
+                        expected = 2;
+                    }
+                    spirepilot.venture.bench.BenchmarkHarness.writeTable(out, rows);
+                    spirepilot.venture.bench.BenchmarkTable table;
+                    try (java.io.FileInputStream in = new java.io.FileInputStream(out)) {
+                        table = spirepilot.venture.bench.BenchmarkTable.load(in);
+                    }
+                    boolean loaded = table.size() == expected && rows.size() == expected;
+                    Log.info("  S360: full=" + full + " rows=" + rows.size() + " table=" + table.size()
+                            + " fights=" + (rows.isEmpty() ? 0 : rows.get(0).fights)
+                            + " file=" + out);
+                    Probe.check(loaded,
+                            "S360 the harness writes a table the runtime can load", out.toString());
+                    Probe.check(rows.isEmpty() || "L1a".equals(rows.get(0).tier),
+                            "S360 the row carries its sample count and tier", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S360 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { Gameplay.reset(); } catch (Throwable ignored) { }
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
+        Probe.core("S361 P1c: the shipped table drives the runtime TableOracle", new Runnable(){
+            @Override
+            public void run() {
+                // P1c: the offline matrix writes resources/spirepilot-bench.tsv; the runtime
+                // oracle reads it. Coverage is per act/ascension, and partial coverage is no advice.
+                try {
+                    spirepilot.venture.TableOracle oracle =
+                            spirepilot.venture.TableOracle.loadDefault();
+                    spirepilot.venture.VentureOracle.Evaluation one =
+                            oracle.evaluate("card_reward", Arrays.asList("Bludgeon"),
+                                    "act=1,asc=20");
+                    spirepilot.venture.VentureOracle.Evaluation partial =
+                            oracle.evaluate("card_reward", Arrays.asList("Bludgeon", "Regret"),
+                                    "act=1,asc=20");
+                    Log.info("  S361: table=" + oracle.table().size()
+                            + " reliable=" + oracle.reliable()
+                            + " one=" + one.available + "/" + one.preferred
+                            + " partial=" + partial.available);
+                    Probe.check(oracle.reliable() && oracle.table().size() >= 20,
+                            "S361 the shipped table loads with a real card pool", "");
+                    Probe.check(one.available && "Bludgeon".equals(one.preferred),
+                            "S361 a covered act-1/asc-20 card is preferred", "");
+                    Probe.check(!partial.available,
+                            "S361 an uncovered option still makes the decision no-advice", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S361 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S362 2.0: the out-of-combat advice switch defaults on and can be turned off",
+                new Runnable(){
+            @Override
+            public void run() {
+                // 2.0 config: main menu -> Mods -> Spire Pilot -> Config. The switch gates the
+                // advice surface and its telemetry, not combat solving/execution.
+                try {
+                    spirepilot.venture.VentureMode.setForTest(Boolean.TRUE);
+                    boolean on = spirepilot.venture.VentureMode.enabled();
+                    String onLabel = spirepilot.venture.VentureMode.label();
+                    spirepilot.venture.VentureMode.setForTest(Boolean.FALSE);
+                    boolean off = spirepilot.venture.VentureMode.enabled();
+                    String offLabel = spirepilot.venture.VentureMode.label();
+                    String hint = spirepilot.Gameplay.ventureHint();
+                    boolean toggle = spirepilot.ui.ModConfig.ventureToggle() != null;
+                    // P3: showing advice and taking a card are separate switches. Auto defaults
+                    // OFF even while advice is ON, so the gate pins both directions.
+                    spirepilot.venture.VentureMode.setAutoForTest(Boolean.TRUE);
+                    boolean autoOn = spirepilot.venture.VentureMode.auto();
+                    spirepilot.venture.VentureMode.setAutoForTest(Boolean.FALSE);
+                    boolean autoOff = spirepilot.venture.VentureMode.auto();
+                    boolean autoToggle = spirepilot.ui.ModConfig.cardAutoToggle() != null;
+                    Log.info("  S362: on=" + on + " off=" + off + " hintOff='" + hint
+                            + "' toggle=" + toggle + " labels=" + onLabel + "/" + offLabel
+                            + " auto=" + autoOn + "/" + autoOff + " autoToggle=" + autoToggle);
+                    Probe.check(on && !off,
+                            "S362 the switch pins on/off as stored", "");
+                    Probe.check(onLabel.contains("开") && offLabel.contains("关"),
+                            "S362 the labels say which state is active", onLabel + "/" + offLabel);
+                    Probe.check(hint == null || hint.isEmpty(),
+                            "S362 off means no advice surface", hint);
+                    Probe.check(toggle,
+                            "S362 the Mods config screen has the switch", "");
+                    Probe.check(autoOn && !autoOff && autoToggle,
+                            "S362 auto-pick is a separate switch, off unless enabled", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S362 ran without throwing", String.valueOf(t));
+                } finally {
+                    spirepilot.venture.VentureMode.setForTest(null);
+                    spirepilot.venture.VentureMode.setAutoForTest(null);
+                }
+            }
+        });
+
+        Probe.core("S363 P3: auto-pick requires L1B oracle evidence and user authorization",
+                new Runnable(){
+            @Override
+            public void run() {
+                // P3: the policy seam. Auto may only take a PREFER backed by a large-sample
+                // benchmark (L1B/L2) from the oracle's information set, with high confidence, and
+                // only when the user enabled it. WARN/INDISTINGUISHABLE/L0 never auto-execute.
+                try {
+                    AbstractCard strike = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Strike_R");
+                    AbstractCard defend = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Defend_R");
+                    AbstractCard bludgeon = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Bludgeon");
+                    java.util.List<AbstractCard> opts = Arrays.asList(strike, defend, bludgeon);
+                    spirepilot.venture.DeckSummary deck = spirepilot.venture.DeckSummary.of(
+                            Arrays.asList(strike, defend));
+                    spirepilot.venture.VentureAdvisor.Decision tie =
+                            spirepilot.venture.VentureAdvisor.cardReward(
+                                    Arrays.asList(strike, defend), deck);
+                    spirepilot.venture.VentureOracle strong = new spirepilot.venture.VentureOracle() {
+                        @Override
+                        public boolean reliable() {
+                            return true;
+                        }
+
+                        @Override
+                        public spirepilot.venture.VentureOracle.Evaluation evaluate(
+                                String kind, java.util.List<String> options, String state) {
+                            return spirepilot.venture.VentureOracle.Evaluation.prefer(
+                                    "Bludgeon", 85, "L1B 基准", spirepilot.venture.VentureAdvisor.Tier.L1B);
+                        }
+                    };
+                    spirepilot.venture.VentureOracle veto = new spirepilot.venture.VentureOracle() {
+                        @Override
+                        public boolean reliable() {
+                            return true;
+                        }
+
+                        @Override
+                        public spirepilot.venture.VentureOracle.Evaluation evaluate(
+                                String kind, java.util.List<String> options, String state) {
+                            return spirepilot.venture.VentureOracle.Evaluation.veto("下一场会死");
+                        }
+                    };
+                    spirepilot.venture.VentureAdvisor.Decision fused =
+                            spirepilot.venture.VentureFusion.fuseCard(tie, opts, strong, "hp=70/80");
+                    spirepilot.venture.VentureAdvisor.Decision warned =
+                            spirepilot.venture.VentureFusion.fuseCard(tie, opts, veto, "hp=70/80");
+                    boolean autoOn = spirepilot.venture.VentureAuto.mayAutoPick(fused, true);
+                    boolean autoOff = spirepilot.venture.VentureAuto.mayAutoPick(fused, false);
+                    boolean l0 = spirepilot.venture.VentureAuto.mayAutoPick(tie, true);
+                    boolean noWarn = spirepilot.venture.VentureAuto.mayAutoPick(warned, true);
+                    // P3 (interval separation): the paired HP interval must exclude zero on the
+                    // cheaper side. Widening the interval past zero withdraws the auto-pick.
+                    spirepilot.venture.bench.BenchmarkTable.Entry separated =
+                            spirepilot.venture.bench.BenchmarkTable.entry(
+                                    "Bludgeon", 1, 20, 20, 15, 12, -2.0, 1.0, "L1b");
+                    spirepilot.venture.bench.BenchmarkTable.Entry overlapping =
+                            spirepilot.venture.bench.BenchmarkTable.entry(
+                                    "Bludgeon", 1, 20, 20, 15, 12, -1.0, 2.0, "L1b");
+                    boolean autoSeparated = spirepilot.venture.VentureAuto.mayAutoPick(
+                            fused, true, separated);
+                    boolean autoOverlap = spirepilot.venture.VentureAuto.mayAutoPick(
+                            fused, true, overlapping);
+                    boolean autoNoEntry = spirepilot.venture.VentureAuto.mayAutoPick(
+                            fused, true, null);
+                    Log.info("  S363: fused=" + fused.verdict + "/" + fused.tier + "/"
+                            + fused.infoSet + "/" + fused.confidence + " auto=" + autoOn
+                            + "/" + autoOff + " l0=" + l0 + " warn=" + noWarn
+                            + " separated=" + autoSeparated + " overlap=" + autoOverlap
+                            + " noEntry=" + autoNoEntry);
+                    Probe.check(autoOn && !autoOff,
+                            "S363 L1B oracle advice auto-picks only when the user enabled it", "");
+                    Probe.check(!l0, "S363 L0 visible advice never auto-picks", "");
+                    Probe.check(!noWarn, "S363 a WARN/veto never auto-picks", "");
+                    Probe.check(autoSeparated && !autoOverlap && !autoNoEntry,
+                            "S363 auto-pick needs a separated interval and a real table row", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S363 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S364 P2: a prediction is calibrated against the NEXT fight, with selection bias kept apart",
+                new Runnable(){
+            @Override
+            public void run() {
+                // P2: arm -> next fight -> resolve. Followed picks and ignored picks are counted
+                // separately; a prediction that crosses an act is stale, not a wrong sample.
+                try {
+                    String tsv = "Bludgeon\t1\t20\t10\t10\t7\t0.0\t0.0\tL1b\n";
+                    spirepilot.venture.bench.BenchmarkTable table =
+                            spirepilot.venture.bench.BenchmarkTable.load(
+                                    new java.io.ByteArrayInputStream(
+                                            tsv.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                    spirepilot.venture.VentureCalibration.resetForTest();
+                    spirepilot.venture.VentureCalibration.setTableForTest(table);
+
+                    spirepilot.venture.VentureCalibration.noteAdvice("card_reward", "Bludgeon", 1, 20);
+                    boolean armed = "Bludgeon".equals(
+                            spirepilot.venture.VentureCalibration.pendingCard());
+                    spirepilot.venture.VentureCalibration.noteFightStart(70, 1, "普通");
+                    spirepilot.venture.VentureCalibration.noteFightEnd(true, 55, 80, true);
+                    int afterWin = spirepilot.venture.VentureCalibration.samplesForTest();
+                    double brierWin = spirepilot.venture.VentureCalibration.brierForTest();
+                    int followed = spirepilot.venture.VentureCalibration.followedSamplesForTest();
+
+                    spirepilot.venture.VentureCalibration.noteAdvice("card_reward", "Bludgeon", 1, 20);
+                    spirepilot.venture.VentureCalibration.noteFightStart(60, 1, "精英");
+                    spirepilot.venture.VentureCalibration.noteFightEnd(false, 0, 80, false);
+                    double brierMean = spirepilot.venture.VentureCalibration.brierForTest();
+                    boolean biasSeparated = spirepilot.venture.VentureCalibration
+                            .followedSamplesForTest() == 1;
+
+                    spirepilot.venture.VentureCalibration.noteAdvice("card_reward", "Bludgeon", 1, 20);
+                    spirepilot.venture.VentureCalibration.noteFightStart(60, 2, "普通");
+                    spirepilot.venture.VentureCalibration.noteFightEnd(true, 50, 80, true);
+                    boolean staleIgnored = spirepilot.venture.VentureCalibration
+                            .samplesForTest() == 2;
+
+                    spirepilot.venture.VentureCalibration.noteAdvice("card_reward", "Regret", 1, 20);
+                    boolean uncoveredSilent = spirepilot.venture.VentureCalibration
+                            .pendingCard() == null;
+
+                    Log.info("  S364: armed=" + armed + " win=" + afterWin + "/brier=" + brierWin
+                            + " followed=" + followed + " mean=" + brierMean
+                            + " stale=" + staleIgnored + " uncovered=" + uncoveredSilent);
+                    Probe.check(armed && afterWin == 1 && Math.abs(brierWin) < 1e-9,
+                            "S364 an armed prediction resolves with a zero Brier on a correct call", "");
+                    Probe.check(Math.abs(brierMean - 0.5) < 1e-9 && biasSeparated,
+                            "S364 a miss raises Brier and the followed sample stays separate", "");
+                    Probe.check(staleIgnored,
+                            "S364 a prediction that crosses an act is stale, not a wrong sample", "");
+                    Probe.check(uncoveredSilent,
+                            "S364 a card without a table row arms nothing", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S364 ran without throwing", String.valueOf(t));
+                } finally {
+                    spirepilot.venture.VentureCalibration.resetForTest();
+                }
+            }
+        });
+
+        Probe.core("S365 P1d: every character profile has its own table and covers real cards",
+                new Runnable(){
+            @Override
+            public void run() {
+                // P1d: the runtime oracle follows the character. Each profile ships its own table;
+                // a profile without one would silently degrade to the heuristic, so the gate names
+                // the missing file instead of letting it pass.
+                String[] profiles = {"red", "green", "blue", "purple", "zixiu"};
+                try {
+                    boolean all = true;
+                    for (String id : profiles) {
+                        String resource = "red".equals(id)
+                                ? "/spirepilot-bench.tsv" : "/spirepilot-bench-" + id + ".tsv";
+                        spirepilot.venture.bench.BenchmarkTable table =
+                                spirepilot.venture.bench.BenchmarkTable.loadResource(resource);
+                        boolean covers = table.size() >= 20 && !table.cardIds().isEmpty();
+                        boolean prefers = false;
+                        String card = covers ? table.cardIds().get(0) : "";
+                        int act = -1;
+                        for (int a = 1; a <= 3 && covers; ++a) {
+                            if (table.get(card, a, 20) != null) {
+                                act = a;
+                                break;
+                            }
+                        }
+                        if (act > 0) {
+                            spirepilot.venture.TableOracle oracle =
+                                    new spirepilot.venture.TableOracle(table);
+                            spirepilot.venture.VentureOracle.Evaluation e = oracle.evaluate(
+                                    "card_reward", Arrays.asList(card),
+                                    "act=" + act + ",asc=20");
+                            prefers = e.available && card.equals(e.preferred);
+                        }
+                        // Every shipped table must cover act 1. Red's deeper-act sheets are generated
+                        // separately (long offline runs); enable the strict check with
+                        // -Dspirepilot.bench.requireDeepActs=true once they are merged, so a
+                        // missing act cannot hide behind an act-1 sheet that looks complete.
+                        boolean requireDeep = Boolean.getBoolean(
+                                "spirepilot.bench.requireDeepActs");
+                        boolean actsOk = table.acts().contains(1)
+                                && (!requireDeep || !"red".equals(id)
+                                    || table.acts().containsAll(Arrays.asList(1, 2, 3)));
+                        Log.info("  S365: " + id + " rows=" + table.size() + " cards="
+                                + table.cardIds().size() + " first=" + card + " act=" + act
+                                + " acts=" + table.acts() + " prefers=" + prefers);
+                        boolean pass = covers && prefers && actsOk;
+                        all &= pass;
+                        // Name the missing profile: an absent resource is the failure, and the
+                        // message must say which one.
+                        Probe.check(pass, "S365 " + id + " ships a usable table ("
+                                + resource + ")", "");
+                    }
+                    Probe.check(all, "S365 all character profiles are covered", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S365 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S366 2.0: campfire and shop hints are read-only, tiered, and refuse to guess",
+                new Runnable(){
+            @Override
+            public void run() {
+                // 2.0: the same band as card/map advice. These are policies only; no engine action
+                // and no auto-click is possible through them.
+                try {
+                    spirepilot.venture.VentureAdvisor.RoomDecision low =
+                            spirepilot.venture.VentureAdvisor.campfire(24, 80, true, true);
+                    spirepilot.venture.VentureAdvisor.RoomDecision high =
+                            spirepilot.venture.VentureAdvisor.campfire(68, 80, true, true);
+                    spirepilot.venture.VentureAdvisor.RoomDecision mid =
+                            spirepilot.venture.VentureAdvisor.campfire(48, 80, true, true);
+                    spirepilot.venture.VentureAdvisor.RoomDecision restOnly =
+                            spirepilot.venture.VentureAdvisor.campfire(20, 80, true, false);
+                    spirepilot.venture.VentureAdvisor.RoomDecision none =
+                            spirepilot.venture.VentureAdvisor.campfire(20, 80, false, false);
+                    java.util.List<spirepilot.venture.VentureAdvisor.Purchase> one =
+                            Arrays.asList(new spirepilot.venture.VentureAdvisor.Purchase(
+                                    "Bludgeon", "Bludgeon", 50, 5.0,
+                                    spirepilot.venture.VentureAdvisor.Tier.L1B));
+                    java.util.List<spirepilot.venture.VentureAdvisor.Purchase> close =
+                            Arrays.asList(
+                                    new spirepilot.venture.VentureAdvisor.Purchase(
+                                            "Bludgeon", "Bludgeon", 50, 5.0,
+                                            spirepilot.venture.VentureAdvisor.Tier.L1B),
+                                    new spirepilot.venture.VentureAdvisor.Purchase(
+                                            "Uppercut", "Uppercut", 40, 4.8,
+                                            spirepilot.venture.VentureAdvisor.Tier.L1B));
+                    spirepilot.venture.VentureAdvisor.RoomDecision purge =
+                            spirepilot.venture.VentureAdvisor.shop(200, 75, true, 2, one);
+                    spirepilot.venture.VentureAdvisor.RoomDecision buy =
+                            spirepilot.venture.VentureAdvisor.shop(100, 75, false, 0, one);
+                    spirepilot.venture.VentureAdvisor.RoomDecision poor =
+                            spirepilot.venture.VentureAdvisor.shop(30, 75, false, 0, one);
+                    spirepilot.venture.VentureAdvisor.RoomDecision tie =
+                            spirepilot.venture.VentureAdvisor.shop(100, 75, false, 0, close);
+                    spirepilot.venture.VentureAdvisor.RoomDecision empty =
+                            spirepilot.venture.VentureAdvisor.shop(100, 75, false, 0,
+                                    new java.util.ArrayList<
+                                            spirepilot.venture.VentureAdvisor.Purchase>());
+                    Log.info("  S366: fire=" + low.choice + "/" + high.choice + "/"
+                            + mid.verdict + "/" + restOnly.choice + "/" + none.verdict
+                            + " shop=" + purge.choice + "/" + buy.choice + "/"
+                            + poor.choice + "/" + tie.verdict + "/" + empty.verdict);
+                    Probe.check("休息".equals(low.choice) && "升级".equals(high.choice)
+                                    && mid.verdict
+                                    == spirepilot.venture.VentureAdvisor.Verdict.INDISTINGUISHABLE,
+                            "S366 campfire chooses by HP and says when it cannot tell", "");
+                    Probe.check("休息".equals(restOnly.choice)
+                                    && none.verdict
+                                    == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE,
+                            "S366 one option is followed, no option is no advice", "");
+                    Probe.check("删牌".equals(purge.choice),
+                            "S366 a real removal target and enough gold come first", "");
+                    Probe.check("Bludgeon".equals(buy.choice) && poor.choice == null,
+                            "S366 only affordable, covered cards are recommended", "");
+                    Probe.check(tie.verdict
+                                    == spirepilot.venture.VentureAdvisor.Verdict.INDISTINGUISHABLE,
+                            "S366 two close cards are indistinguishable, not a coin flip", "");
+                    Probe.check(empty.verdict
+                                    == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE,
+                            "S366 no covered stock is no advice", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S366 ran without throwing", String.valueOf(t));
                 }
             }
         });
