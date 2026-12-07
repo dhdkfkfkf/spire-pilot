@@ -55,6 +55,10 @@ public final class Panel {
     private static int failures;
     /** Reused for measuring a button label (B144); drawing happens on the render thread only. */
     private static final GlyphLayout FIT = new GlyphLayout();
+    /** Wrapped venture hint: wrapping measures every character, so cache it for the frame streak. */
+    private static String ventureWrapKey = "";
+    private static java.util.List<String> ventureWrapLines =
+            java.util.Collections.emptyList();
     /** {x, y, width, height, step} for every clickable action pill drawn last frame. */
     private static final java.util.List<float[]> pillBoxes = new java.util.ArrayList<float[]>();
 
@@ -511,14 +515,31 @@ public final class Panel {
                 float x = PanelLayout.x0(Settings.WIDTH, scale);
                 float top = PanelLayout.y0(Settings.HEIGHT, scale);
                 float w = PanelLayout.width(scale);
-                float h = PanelLayout.headerHeight(scale);
                 float pad = PanelLayout.pad(scale);
+                // 2.0.1 (user screenshot "蚂蚁一样小"): the old single line used textFit, which
+                // shrank the WHOLE sentence to fit 340 units. A long shop/campfire hint became
+                // unreadable. Wrap at a fixed, readable tier instead; never shrink below it.
+                float tier = 0.95f;
+                float maxW = w - 2.0f * pad;
+                String wrapKey = hint + "|" + Math.round(maxW);
+                if (!wrapKey.equals(ventureWrapKey)) {
+                    ventureWrapLines = wrapText(font, hint, tier, maxW, 3);
+                    ventureWrapKey = wrapKey;
+                }
+                java.util.List<String> lines = ventureWrapLines;
+                float lineBox = PanelLayout.LINE_H * tier * scale;
+                float vpad = 4.0f * scale;
+                float h = Math.max(PanelLayout.headerHeight(scale),
+                        lines.size() * lineBox + 2.0f * vpad);
                 fill(sb, x, top - h, w, h, 0.067f, 0.094f, 0.137f, 0.94f);
                 stroke(sb, x, top - h, w, h, 0.376f, 0.573f, 0.800f, 0.48f);
                 sb.setColor(Color.WHITE);
-                textFit(sb, font, hint, x + pad,
-                        lineTop(top - h, h, MICRO_SCALE, scale), MICRO_SCALE,
-                        w - 2.0f * pad, 0.918f, 0.949f, 0.988f, 1.0f);
+                float baseline = top - vpad;
+                for (int i = 0; i < lines.size(); ++i) {
+                    text(sb, font, lines.get(i), x + pad, baseline, tier,
+                            0.918f, 0.949f, 0.988f, 1.0f);
+                    baseline -= lineBox;
+                }
             } finally {
                 font.setColor(oldFont);
                 sb.setColor(oldBatch);
@@ -695,6 +716,53 @@ public final class Panel {
         float w = textWidth(font, s, tier);
         float fit = w > max && w > 0.0f ? max / w : 1.0f;
         text(sb, font, s, x, baseline, tier * fit, r, g, b, a);
+    }
+
+    /**
+     * Split a sentence into at most {@code maxLines} lines at {@code tier} (never scaling the
+     * glyphs down). The final line gets an ellipsis if it still does not fit. Chinese has no spaces,
+     * so the break is per character; a Latin word is allowed to break mid-word rather than vanish.
+     */
+    private static java.util.List<String> wrapText(BitmapFont font, String s, float tier,
+                                                   float maxWidth, int maxLines) {
+        java.util.ArrayList<String> out = new java.util.ArrayList<String>();
+        if (s == null || s.isEmpty() || maxLines <= 0) {
+            return out;
+        }
+        StringBuilder line = new StringBuilder();
+        for (int i = 0; i < s.length(); ++i) {
+            char c = s.charAt(i);
+            if (c == '\n') {
+                out.add(line.toString());
+                line.setLength(0);
+                if (out.size() >= maxLines) {
+                    return out;
+                }
+                continue;
+            }
+            if (line.length() > 0 && textWidth(font, line.toString() + c, tier) > maxWidth) {
+                if (out.size() == maxLines - 1) {
+                    String rest = line.toString() + s.substring(i);
+                    if (textWidth(font, rest, tier) <= maxWidth) {
+                        out.add(rest);
+                        return out;
+                    }
+                    while (rest.length() > 0
+                            && textWidth(font, rest + "…", tier) > maxWidth) {
+                        rest = rest.substring(0, rest.length() - 1);
+                    }
+                    out.add(rest + "…");
+                    return out;
+                }
+                out.add(line.toString());
+                line.setLength(0);
+            }
+            line.append(c);
+        }
+        if (line.length() > 0 && out.size() < maxLines) {
+            out.add(line.toString());
+        }
+        return out;
     }
 
     /** Right-aligned string at a tier. */

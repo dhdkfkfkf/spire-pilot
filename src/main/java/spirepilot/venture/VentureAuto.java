@@ -19,26 +19,48 @@ public final class VentureAuto {
     public static final int MIN_CONFIDENCE = 80;
     /** L1B needs at least this many paired fights; below it the interval is too wide to act on. */
     public static final int MIN_FIGHTS = 12;
+    /** A comparative pick needs a positive preference score and this much room over the runner-up. */
+    public static final double MIN_SCORE = 5.0;
+    public static final double MIN_MARGIN = 5.0;
 
     private VentureAuto() {
     }
 
-    /**
-     * The full admission rule: the tier/confidence gate above, plus an interval that actually
-     * separates. The table stores the paired HP delta and its 95% interval; positive means the
-     * candidate loses MORE HP than the control. Auto therefore needs the whole interval below zero
-     * -- "even the pessimistic edge of this evidence is cheaper". A card whose win rate merely looks
-     * better is left to the player; that is the conservative reading the user asked for.
-     */
+    /** Single-option overload: no runner-up, so only the HP-separation branch can admit it. */
     public static boolean mayAutoPick(VentureAdvisor.Decision decision, boolean userEnabled,
                                       spirepilot.venture.bench.BenchmarkTable.Entry entry) {
+        return mayAutoPick(decision, userEnabled, entry, Double.NEGATIVE_INFINITY);
+    }
+
+    /**
+     * The full admission rule. Either of two evidence shapes is enough:
+     *
+     * <ul>
+     *   <li><b>HP interval separates</b>: the paired HP delta's whole 95% interval is below zero
+     *       ("even the pessimistic edge is cheaper").</li>
+     *   <li><b>Comparative margin</b>: the table's preference score is positive and beats the
+     *       runner-up by {@link #MIN_MARGIN}. This is the normal card-reward question -- pick one of
+     *       three -- and it is what makes the switch useful; requiring every card to be HP-cheaper
+     *       than a control deck admitted only 10 of 72 act-1 cards.</li>
+     * </ul>
+     *
+     * Both branches still need L1B/L2, a covered act/ascension, the oracle's information set and
+     * the user's switch. A card that merely looks acceptable is left to the player.
+     */
+    public static boolean mayAutoPick(VentureAdvisor.Decision decision, boolean userEnabled,
+                                      spirepilot.venture.bench.BenchmarkTable.Entry entry,
+                                      double runnerUpScore) {
         if (!mayAutoPick(decision, userEnabled) || entry == null) {
             return false;
         }
         if (entry.fights < MIN_FIGHTS) {
             return false;
         }
-        return entry.hpDelta + entry.hpCi < 0;
+        if (entry.hpDelta + entry.hpCi < 0) {
+            return true;
+        }
+        double score = entry.preferenceScore();
+        return score >= MIN_SCORE && score - runnerUpScore >= MIN_MARGIN;
     }
 
     public static boolean mayAutoPick(VentureAdvisor.Decision decision, boolean userEnabled) {

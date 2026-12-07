@@ -10028,23 +10028,32 @@ public final class Probe {
                     spirepilot.venture.bench.BenchmarkTable.Entry overlapping =
                             spirepilot.venture.bench.BenchmarkTable.entry(
                                     "Bludgeon", 1, 20, 20, 15, 12, -1.0, 2.0, "L1b");
+                    spirepilot.venture.bench.BenchmarkTable.Entry weak =
+                            spirepilot.venture.bench.BenchmarkTable.entry(
+                                    "Bludgeon", 1, 20, 20, 12, 12, -1.0, 2.0, "L1b");
                     boolean autoSeparated = spirepilot.venture.VentureAuto.mayAutoPick(
                             fused, true, separated);
                     boolean autoOverlap = spirepilot.venture.VentureAuto.mayAutoPick(
                             fused, true, overlapping);
+                    boolean autoWeak = spirepilot.venture.VentureAuto.mayAutoPick(
+                            fused, true, weak);
+                    boolean autoClose = spirepilot.venture.VentureAuto.mayAutoPick(
+                            fused, true, overlapping, 12.0);
                     boolean autoNoEntry = spirepilot.venture.VentureAuto.mayAutoPick(
                             fused, true, null);
                     Log.info("  S363: fused=" + fused.verdict + "/" + fused.tier + "/"
                             + fused.infoSet + "/" + fused.confidence + " auto=" + autoOn
                             + "/" + autoOff + " l0=" + l0 + " warn=" + noWarn
                             + " separated=" + autoSeparated + " overlap=" + autoOverlap
+                            + " weak=" + autoWeak + " close=" + autoClose
                             + " noEntry=" + autoNoEntry);
                     Probe.check(autoOn && !autoOff,
                             "S363 L1B oracle advice auto-picks only when the user enabled it", "");
                     Probe.check(!l0, "S363 L0 visible advice never auto-picks", "");
                     Probe.check(!noWarn, "S363 a WARN/veto never auto-picks", "");
-                    Probe.check(autoSeparated && !autoOverlap && !autoNoEntry,
-                            "S363 auto-pick needs a separated interval and a real table row", "");
+                    Probe.check(autoSeparated && autoOverlap && !autoWeak && !autoClose
+                                    && !autoNoEntry,
+                            "S363 auto-pick needs HP separation or a clear table margin", "");
                 } catch (Throwable t) {
                     Probe.check(false, "S363 ran without throwing", String.valueOf(t));
                 }
@@ -10153,10 +10162,19 @@ public final class Probe {
                         boolean actsOk = table.acts().contains(1)
                                 && (!requireDeep || !"red".equals(id)
                                     || table.acts().containsAll(Arrays.asList(1, 2, 3)));
+                        // 字修's four-seed L1B sheet is generated separately; enable the strict
+                        // check with -Dspirepilot.bench.requireZixiuL1b=true once it is merged.
+                        // Shipping 2.0.0 carries its 2-seed L1A sheet, which must not be reported
+                        // as "large sample" but also must not fail an older table.
+                        boolean requireZixiuL1b = Boolean.getBoolean(
+                                "spirepilot.bench.requireZixiuL1b");
+                        boolean tierOk = !requireZixiuL1b || !"zixiu".equals(id)
+                                || table.hasTier("L1b");
                         Log.info("  S365: " + id + " rows=" + table.size() + " cards="
                                 + table.cardIds().size() + " first=" + card + " act=" + act
-                                + " acts=" + table.acts() + " prefers=" + prefers);
-                        boolean pass = covers && prefers && actsOk;
+                                + " acts=" + table.acts() + " L1b=" + table.hasTier("L1b")
+                                + " prefers=" + prefers);
+                        boolean pass = covers && prefers && actsOk && tierOk;
                         all &= pass;
                         // Name the missing profile: an absent resource is the failure, and the
                         // message must say which one.

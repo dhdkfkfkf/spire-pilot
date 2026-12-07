@@ -95,6 +95,19 @@ public final class BenchmarkTable {
         return out;
     }
 
+    /** Does any row carry this evidence tier? Used to keep a "large sample" claim honest. */
+    public boolean hasTier(String tier) {
+        if (tier == null) {
+            return false;
+        }
+        for (Entry e : entries.values()) {
+            if (tier.equalsIgnoreCase(e.tier)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Distinct card ids in table order; a coverage gate can evaluate one per profile. */
     public java.util.List<String> cardIds() {
         java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<String>();

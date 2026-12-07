@@ -109,10 +109,10 @@ public final class ModConfig {
             label(p, "算不出来或屏幕已经变了，仍会停下让你选；关闭则一律停下等你。", x, 206f,
                     FontHelper.charDescFont, Settings.CREAM_COLOR);
 
-            label(p, "战斗外计划（卡牌奖励 / 地图建议）", x, 166f,
+            label(p, "战斗外计划（卡牌奖励 / 地图 / 篝火 / 商店）", x, 166f,
                     FontHelper.charDescFont, Settings.GOLD_COLOR);
             ModLabeledToggleButton venture = toggle(p,
-                    "在卡牌奖励、地图、篝火、商店显示建议（默认开）",
+                    "显示战斗外建议（默认开）",
                     x, 124f, VentureMode.enabled(),
                     new java.util.function.Consumer<basemod.ModToggleButton>() {
                         @Override
@@ -120,20 +120,24 @@ public final class ModConfig {
                             VentureMode.write(button.enabled);
                         }
                     });
-            label(p, "开启：只提示，不自动拿牌、不自动走；显示依据和未评估因素。", x, 86f,
-                    FontHelper.charDescFont, Settings.CREAM_COLOR);
-            label(p, "关闭：回到纯战斗内求解——战斗外不显示建议，也不写战斗外遥测。", x, 58f,
-                    FontHelper.charDescFont, Settings.CREAM_COLOR);
-
+            // 2.0.1: the auto switch sat at y=16, below the ModPanel background (its bottom edge is
+            // ~124). It rendered outside the panel and clicks never reached it, so the setting was
+            // never written. Put it on the same visible row as the advice switch.
             ModLabeledToggleButton cardAuto = toggle(p,
-                    "自动拿走卡牌奖励（默认关；只在 L1B 证据、区间更省血时）",
-                    x, 16f, VentureMode.auto(),
+                    "自动拿牌（默认关）",
+                    980f, 124f, VentureMode.auto(),
                     new java.util.function.Consumer<basemod.ModToggleButton>() {
                         @Override
                         public void accept(basemod.ModToggleButton button) {
                             VentureMode.writeAuto(button.enabled);
                         }
                     });
+            label(p, "开启：只提示，不自动拿牌、不自动走；显示依据和未评估因素。", x, 86f,
+                    FontHelper.charDescFont, Settings.CREAM_COLOR);
+            label(p, "关闭：回到纯战斗内求解——战斗外不显示建议，也不写战斗外遥测。", x, 58f,
+                    FontHelper.charDescFont, Settings.CREAM_COLOR);
+            label(p, "大样本实测 + 明显更优或更省血", 1050f, 86f,
+                    FontHelper.charDescFont, Settings.CREAM_COLOR);
             BaseMod.registerModBadge(badge(), "Spire Pilot", "dhdkfkfkf",
                     "战斗求解器：计算每回合的出牌路线，可自动执行。", p);
             panel = p;
@@ -143,7 +147,8 @@ public final class ModConfig {
             ventureToggle = venture;
             cardAutoToggle = cardAuto;
             Log.info("config: panel registered; " + CompatMode.label()
-                    + " | screen assist: " + ScreenAssist.label());
+                    + " | screen assist: " + ScreenAssist.label()
+                    + " | venture auto: " + VentureMode.autoLabel());
         } catch (Throwable t) {
             Log.warn("config: cannot register the settings panel: " + t);
         }

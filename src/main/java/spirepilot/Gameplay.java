@@ -3027,14 +3027,15 @@ public final class Gameplay {
                     Gameplay.cardRewardDecision(r.rewardGroup,
                             Gameplay.cardRewardState(deckSize));
             spirepilot.venture.bench.BenchmarkTable.Entry entry = null;
+            double runnerUp = Double.NEGATIVE_INFINITY;
             if (decision != null && decision.choice != null) {
                 entry = spirepilot.venture.TableOracle.forPlayer().table().get(
                         decision.choice.cardID, AbstractDungeon.actNum,
                         AbstractDungeon.ascensionLevel);
+                runnerUp = Gameplay.runnerUpScore(r.rewardGroup, decision.choice.cardID);
             }
-            if (!spirepilot.venture.VentureAuto.mayAutoPick(decision, true, entry)) {
-                Log.info("venture-auto: 不自动拿（证据不足或未分离），牌留给你"
-                        + (decision == null ? "" : "：" + decision.verdict + "/" + decision.tier));
+            if (!spirepilot.venture.VentureAuto.mayAutoPick(decision, true, entry, runnerUp)) {
+                Log.info("venture-auto: 不自动拿，牌留给你" + Gameplay.autoPickStatus(decision));
                 return;
             }
             if (spirepilot.drive.Driver.takeCardReward(decision.choice)) {
@@ -3048,6 +3049,96 @@ public final class Gameplay {
         } catch (Throwable t) {
             Log.info("venture-auto: skipped this frame (" + t + ")");
         }
+    }
+
+    /** Highest preference score among the OTHER offered cards; -inf when none is covered. */
+    private static double runnerUpScore(java.util.List<AbstractCard> group, String chosenId) {
+        double best = Double.NEGATIVE_INFINITY;
+        if (group == null || chosenId == null) {
+            return best;
+        }
+        spirepilot.venture.bench.BenchmarkTable table =
+                spirepilot.venture.TableOracle.forPlayer().table();
+        for (int i = 0; i < group.size(); ++i) {
+            AbstractCard c = group.get(i);
+            if (c == null || chosenId.equals(c.cardID)) {
+                continue;
+            }
+            spirepilot.venture.bench.BenchmarkTable.Entry e = table.get(c.cardID,
+                    AbstractDungeon.actNum, AbstractDungeon.ascensionLevel);
+            if (e != null) {
+                best = Math.max(best, e.preferenceScore());
+            }
+        }
+        return best;
+    }
+
+    /** Player-facing words for an evidence tier; the L0/L1A/L1B/L2 vocabulary stays in telemetry. */
+    private static String tierWords(spirepilot.venture.VentureAdvisor.Tier tier) {
+        if (tier == spirepilot.venture.VentureAdvisor.Tier.L2) {
+            return "校准过的实测";
+        }
+        if (tier == spirepilot.venture.VentureAdvisor.Tier.L1B) {
+            return "大样本实测";
+        }
+        if (tier == spirepilot.venture.VentureAdvisor.Tier.L1A) {
+            return "小样本实测";
+        }
+        return "经验判断";
+    }
+
+    /**
+     * Why did the (enabled) auto-pick not take this reward? The answer belongs in the same band as
+     * the advice: "evidence L1A", "no table for this act", "interval crosses zero", etc. Returns
+     * empty when the auto switch is off, so the normal hint is unchanged.
+     */
+    private static String autoPickStatus(spirepilot.venture.VentureAdvisor.Decision d) {
+        if (!spirepilot.venture.VentureMode.enabled()
+                || !spirepilot.venture.VentureMode.auto()) {
+            return "";
+        }
+        if (d == null) {
+            return "；自动：未触发（没有建议）";
+        }
+        if (d.verdict != spirepilot.venture.VentureAdvisor.Verdict.PREFER || d.isSkip()
+                || d.choice == null) {
+            return "；自动：未触发（建议还不够明确）";
+        }
+        if (d.tier != spirepilot.venture.VentureAdvisor.Tier.L1B
+                && d.tier != spirepilot.venture.VentureAdvisor.Tier.L2) {
+            return "；自动：未触发（目前只有" + Gameplay.tierWords(d.tier) + "，暂不代拿）";
+        }
+        if (d.infoSet != spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE_ORACLE) {
+            return "；自动：未触发（没有实测参考）";
+        }
+        if (d.confidence < spirepilot.venture.VentureAuto.MIN_CONFIDENCE) {
+            return "；自动：未触发（把握不够）";
+        }
+        spirepilot.venture.bench.BenchmarkTable.Entry e =
+                spirepilot.venture.TableOracle.forPlayer().table().get(
+                        d.choice.cardID, AbstractDungeon.actNum,
+                        AbstractDungeon.ascensionLevel);
+        if (e == null) {
+            return "；自动：未触发（这一层还没有实测数据）";
+        }
+        if (e.fights < spirepilot.venture.VentureAuto.MIN_FIGHTS) {
+            return "；自动：未触发（实测场次还不够）";
+        }
+        if (e.hpDelta + e.hpCi < 0) {
+            return "；自动：将拿这张（实测更省血）";
+        }
+        double score = e.preferenceScore();
+        if (score < spirepilot.venture.VentureAuto.MIN_SCORE) {
+            return "；自动：未触发（实测优势不够明显）";
+        }
+        double runnerUp = Gameplay.runnerUpScore(
+                AbstractDungeon.cardRewardScreen == null
+                        ? null : AbstractDungeon.cardRewardScreen.rewardGroup,
+                d.choice.cardID);
+        if (score - runnerUp < spirepilot.venture.VentureAuto.MIN_MARGIN) {
+            return "；自动：未触发（和第二张拉不开差距）";
+        }
+        return "；自动：将拿这张（实测更优）";
     }
 
     private static String cardRewardHint() {
@@ -3091,7 +3182,7 @@ public final class Gameplay {
                 AbstractDungeon.actNum, AbstractDungeon.ascensionLevel);
         String suffix = decision != null
                 && decision.infoSet == spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE_ORACLE
-                        ? "；含预读" : "；启发式";
+                        ? "；有实测参考" : "；仅经验判断";
         if (decision == null || decision.verdict == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE) {
             ventureHintText = "";
         } else if (decision.verdict
@@ -3106,6 +3197,8 @@ public final class Gameplay {
         } else {
             ventureHintText = "副驾驶建议：拿 " + decision.reason + suffix;
         }
+        // 2.0.1 (user): "开了自动取牌也不生效" -- say WHY it did not fire, in the same band.
+        ventureHintText += Gameplay.autoPickStatus(decision);
         return ventureHintText;
     }
 
@@ -3167,7 +3260,7 @@ public final class Gameplay {
                 state);
         String suffix = decision != null
                 && decision.infoSet == spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE_ORACLE
-                        ? "；含预读" : "；启发式";
+                        ? "；有实测参考" : "；仅经验判断";
         if (decision == null || decision.verdict == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE) {
             ventureMapText = "";
         } else if (decision.verdict
@@ -3245,9 +3338,9 @@ public final class Gameplay {
                 ventureFireText = "";
             } else if (d.verdict
                     == spirepilot.venture.VentureAdvisor.Verdict.INDISTINGUISHABLE) {
-                ventureFireText = "副驾驶建议：无法区分（" + d.reason + "；启发式）";
+                ventureFireText = "副驾驶建议：无法区分（" + d.reason + "；经验判断）";
             } else {
-                ventureFireText = "副驾驶建议：" + d.choice + "（" + d.reason + "；启发式）";
+                ventureFireText = "副驾驶建议：" + d.choice + "（" + d.reason + "；经验判断）";
             }
             ventureFireRoom = room;
             ventureFireHp = hp;
@@ -3325,14 +3418,14 @@ public final class Gameplay {
                 ventureShopText = "";
             } else if (d.verdict
                     == spirepilot.venture.VentureAdvisor.Verdict.INDISTINGUISHABLE) {
-                ventureShopText = "副驾驶建议：无法区分（" + d.reason + "；启发式）";
+                ventureShopText = "副驾驶建议：无法区分（" + d.reason + "；经验判断）";
             } else if (d.choice == null) {
                 ventureShopText = "副驾驶建议：不买，攒钱（" + d.reason + "）";
             } else if ("删牌".equals(d.choice)) {
-                ventureShopText = "副驾驶建议：删一张牌（" + d.reason + "；启发式）";
+                ventureShopText = "副驾驶建议：删一张牌（" + d.reason + "；经验判断）";
             } else {
                 ventureShopText = "副驾驶建议：买 " + d.choice + "（" + d.reason + "；"
-                        + d.tier.name() + "）";
+                        + Gameplay.tierWords(d.tier) + "）";
             }
             ventureShopKey = s;
             ventureShopGold = gold;
