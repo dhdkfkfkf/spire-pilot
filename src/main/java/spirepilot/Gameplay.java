@@ -194,17 +194,46 @@ public final class Gameplay {
     private static EndTurnRisk lastRisk;
     private static boolean lethalConfirmed;
     /**
-     * 1.8.2: the plan whose "quiet" turns made the autopilot stop -- either a step marked
-     * {@link spirepilot.search.Action#padding} (the display tail {@code Solver.finishLine} appends
-     * to a losing line) or a whole turn of end turns while the live hand can still play.
+     * 1.8.2: the plan whose "quiet" turn made the autopilot stop -- a whole turn of end turns while
+     * the live hand can still play.
      *
-     * <p>These stops must not become a loop: pressing 自动 again is the player saying "yes, walk
-     * this line as it is". {@link #losingAckPlan} remembers that press for exactly this plan, so the
-     * same stop is not raised a second time. A new plan is a different Result object, so both flags
-     * reset by identity without bookkeeping at every adoption site.
+     * <p>1.9.6 (user): the padded display tail no longer takes part in this. It is never executed
+     * (pressing 自动 on it re-solves the live board), so there is nothing to acknowledge.
+     *
+     * <p>Pressing 自动 again is the player saying "yes, walk this step". {@link #losingAckPlan}
+     * remembers that press for exactly this plan and exactly ONE step -- executeStepInternal clears
+     * it as soon as the step lands -- so the next turn is judged again. A new plan is a different
+     * Result object, so identity resets it without bookkeeping at every adoption site.
      */
     private static Solver.Result quietStopPlan;
     private static Solver.Result losingAckPlan;
+
+    /**
+     * P0 (execution audit): the plan whose remaining steps are no longer trustworthy because the
+     * settled live board stopped matching what the plan predicted. Keyed by Result identity, so a
+     * newly adopted plan is automatically clean -- no bookkeeping at every adoption site.
+     *
+     * <p>This is the replacement for "note the drift and keep walking". It is set by the pre-step
+     * check, by the post-step execution digest, and by an RNG position that moved; the autopilot
+     * turns it into a bounded re-solve (全自动) or a stop (半自动).
+     */
+    private static Solver.Result divergedPlan;
+    private static String divergedWhy = "";
+    private static String divergedKind = "";
+
+    /**
+     * P0: how many steps of THIS plan have actually been executed and verified. The pre-step digest
+     * check only makes sense while the plan has been walked in order; a plan installed mid-way (a
+     * gate fixture, or the panel's "start at this step") has a cursor whose prefix never ran, so
+     * its stored pre-state describes another board. Keyed by Result identity, like divergedPlan.
+     */
+    private static Solver.Result executedPlan;
+    private static int executedStepsInPlan;
+
+    /** A1: cached card-reward advice; keyed by the reward group identity and the deck size. */
+    private static Object ventureHintGroup;
+    private static int ventureHintDeck = -1;
+    private static String ventureHintText = "";
 
     /**
      * 1.8.2: how many consecutive times a "this line only ends turns" stop has re-solved the board
@@ -2243,6 +2272,13 @@ public final class Gameplay {
         if (quick != null) {
             return;
         }
+        // P0 (execution audit): the live board stopped matching this plan. Never walk the rest of
+        // it. 全自动 re-solves the live board (bounded by the existing no-progress brake); 半自动
+        // stops and hands control back. A new plan is a different Result, so this clears by identity.
+        if (plan != null && divergedPlan == plan) {
+            Gameplay.recoverDivergedPlan();
+            return;
+        }
         // B219 (upstream 1.0.19): the first boss of an A20 act-3 pair is down. Stop autoplay and
         // wait for the second boss; the next 计算 solves it as its own fight.
         if (spirepilot.search.BossSplit.reached()) {
@@ -2870,6 +2906,114 @@ public final class Gameplay {
         return s;
     }
 
+    /**
+     * A1 (venture advisor): a read-only card-reward recommendation. Only the vanilla reward screen
+     * is read; an unknown/modded reward UI gets no advice rather than a guess. Cached by the reward
+     * group identity and the deck size, so the panel can call it every frame.
+     */
+    public static String ventureHint() {
+        try {
+            if (AbstractDungeon.player == null) {
+                return "";
+            }
+            if (AbstractDungeon.screen == AbstractDungeon.CurrentScreen.CARD_REWARD) {
+                return Gameplay.cardRewardHint();
+            }
+            if (AbstractDungeon.screen == AbstractDungeon.CurrentScreen.MAP) {
+                return Gameplay.mapHint();
+            }
+            return "";
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static String cardRewardHint() {
+        if (AbstractDungeon.cardRewardScreen == null
+                || AbstractDungeon.cardRewardScreen.rewardGroup == null
+                || AbstractDungeon.cardRewardScreen.rewardGroup.isEmpty()) {
+            return "";
+        }
+        java.util.List<AbstractCard> group = AbstractDungeon.cardRewardScreen.rewardGroup;
+        int deckSize = AbstractDungeon.player.masterDeck.group.size();
+        if (group == ventureHintGroup && deckSize == ventureHintDeck) {
+            return ventureHintText;
+        }
+        spirepilot.venture.VentureAdvisor.Decision decision =
+                spirepilot.venture.VentureAdvisor.cardReward(group,
+                        spirepilot.venture.DeckSummary.of(
+                                AbstractDungeon.player.masterDeck.group));
+        ventureHintGroup = group;
+        ventureHintDeck = deckSize;
+        ventureHintText = decision == null ? ""
+                : decision.isSkip()
+                        ? "副驾驶建议：跳过（" + decision.reason + "）"
+                        : "副驾驶建议：拿 " + decision.reason;
+        return ventureHintText;
+    }
+
+    /**
+     * A4: only the nodes reachable from the current map position, only their visible type. No seed,
+     * no future room contents, no save-scum. Read-only -- the player still clicks the node.
+     */
+    private static String mapHint() {
+        if (AbstractDungeon.currMapNode == null || AbstractDungeon.map == null) {
+            return "";
+        }
+        java.util.ArrayList<spirepilot.venture.VentureAdvisor.MapChoice> choices =
+                new java.util.ArrayList<spirepilot.venture.VentureAdvisor.MapChoice>();
+        for (com.megacrit.cardcrawl.map.MapEdge edge : AbstractDungeon.currMapNode.getEdges()) {
+            if (edge == null || edge.dstY < 0 || edge.dstY >= AbstractDungeon.map.size()) {
+                continue;
+            }
+            java.util.ArrayList<com.megacrit.cardcrawl.map.MapRoomNode> row =
+                    AbstractDungeon.map.get(edge.dstY);
+            if (row == null || edge.dstX < 0 || edge.dstX >= row.size()) {
+                continue;
+            }
+            com.megacrit.cardcrawl.map.MapRoomNode node = row.get(edge.dstX);
+            if (node == null || node.room == null) {
+                continue;
+            }
+            choices.add(new spirepilot.venture.VentureAdvisor.MapChoice(
+                    edge.dstY, edge.dstX, Gameplay.roomKind(node.room)));
+        }
+        spirepilot.venture.VentureAdvisor.MapDecision decision =
+                spirepilot.venture.VentureAdvisor.mapChoice(choices,
+                        AbstractDungeon.player.currentHealth,
+                        AbstractDungeon.player.maxHealth,
+                        AbstractDungeon.player.gold);
+        if (decision == null || decision.choice == null) {
+            return "";
+        }
+        return "副驾驶建议：走 " + decision.choice.label() + "（" + decision.reason + "）";
+    }
+
+    private static String roomKind(com.megacrit.cardcrawl.rooms.AbstractRoom room) {
+        if (room instanceof com.megacrit.cardcrawl.rooms.MonsterRoomElite) {
+            return "精英";
+        }
+        if (room instanceof com.megacrit.cardcrawl.rooms.RestRoom) {
+            return "休息";
+        }
+        if (room instanceof com.megacrit.cardcrawl.rooms.ShopRoom) {
+            return "商店";
+        }
+        if (room instanceof com.megacrit.cardcrawl.rooms.TreasureRoom) {
+            return "宝箱";
+        }
+        if (room instanceof com.megacrit.cardcrawl.rooms.EventRoom) {
+            return "事件";
+        }
+        if (room instanceof com.megacrit.cardcrawl.rooms.BossRoom) {
+            return "Boss";
+        }
+        if (room instanceof com.megacrit.cardcrawl.rooms.MonsterRoom) {
+            return "普通";
+        }
+        return "未知";
+    }
+
     public static List<String> lines() {
         String expandFailures = Solver.expandFailures();
         // B119 (m02060): while the menu is up, say we are paused. A progress bar whose percentage
@@ -2991,6 +3135,12 @@ public final class Gameplay {
             route.clear();
             rowSteps.clear();
             lastHorizonText = "";
+            // A1 (venture advisor): a read-only recommendation while a card reward is open. It does
+            // not pick anything; the player still clicks the card.
+            String venture = Gameplay.ventureHint();
+            if (!venture.isEmpty()) {
+                rows.add(venture);
+            }
             // m19410: "（真实引擎镜像 + beam 搜索）" is how the README describes the engine, not
             // how a player asks for help. The hint now says what pressing the button gets you.
             rows.add("点「计算」，让我把这场算一遍");
@@ -3116,8 +3266,17 @@ public final class Gameplay {
         int currentTurn = Integer.MIN_VALUE;
         spirepilot.ui.RouteRow current = null;
         int rowFirst = 0;
+        boolean forecastShown = false;
         for (int i = 0; i < plan.plan.size(); ++i) {
             Solver.Step st = plan.plan.get(i);
+            // P1: the executable prefix and the display forecast are drawn as two sections. The
+            // boundary is Result.executableSteps -- the same number ExecutableStep refuses past, not
+            // a per-step padding flag.
+            if (i == plan.executableSteps && i < plan.plan.size() && !forecastShown) {
+                forecastShown = true;
+                route.add(new spirepilot.ui.RouteRow("推演",
+                        "以下回合只用于展示，不会自动执行"));
+            }
             if (shown[i] != currentTurn) {
                 // B122 (user m02740): a turn can end without the player ending it -- 昏睡
                 // (TrancePower) presses End Turn at the start of the turn it skips. That turn has no
@@ -3145,6 +3304,12 @@ public final class Gameplay {
                 }
             }
             StringBuilder label = new StringBuilder(st.action.label);
+            if (st.action.padding) {
+                // 1.9.6 (user): padding is the display tail -- the search never chose these turns.
+                // Unmarked, three forecast end turns read as the recommendation that got the player
+                // killed. Say it on the pill; the autopilot will not execute them either way.
+                label.append("（推演）");
+            }
             if (repeats > 1) {
                 label.append(" ×").append(repeats);
             }
@@ -3667,6 +3832,16 @@ public final class Gameplay {
     }
 
     public static EndTurnDecision decideEndTurnRisk(EndTurnRisk risk, int playerMaxHp, boolean manual) {
+        return decideEndTurnRisk(risk, playerMaxHp, manual, false);
+    }
+
+    /**
+     * P0 (execution audit): {@code liveDisagrees} is the "sandbox says safe, the live numbers say
+     * lethal" case. It is not proof of death, but it is not safe either: manual play asks for the
+     * second press, and the auto path stops/re-solves before this decision can let the turn through.
+     */
+    public static EndTurnDecision decideEndTurnRisk(EndTurnRisk risk, int playerMaxHp, boolean manual,
+                                                    boolean liveDisagrees) {
         // B220-3 (upstream 1.0.20): AUTOPLAY NEVER STOPS HERE. A manual press still asks for a second
         // confirmation when the end turn would kill or nearly kill the player, but stopping autoplay
         // at this point froze long fights on the end-turn step: the plan said end the turn, the risk
@@ -3679,15 +3854,51 @@ public final class Gameplay {
         // ALLOW for autoplay (S333), deliberately: the recovery lives where the plan can be replaced,
         // not in the risk policy.
         if (risk == null || !risk.ok) {
-            return EndTurnDecision.ALLOW;
+            // P0: an unmeasurable end turn is UNKNOWN; manual play gets the warning press, auto is
+            // stopped/re-solved by the guard before this decision is used.
+            return manual ? EndTurnDecision.CONFIRM : EndTurnDecision.ALLOW;
         }
-        if (risk.wouldDie) {
+        if (risk.wouldDie || liveDisagrees) {
             return manual ? EndTurnDecision.CONFIRM : EndTurnDecision.ALLOW;
         }
         if (risk.hpAfter <= Gameplay.riskMargin(playerMaxHp)) {
             return manual ? EndTurnDecision.CONFIRM : EndTurnDecision.ALLOW;
         }
         return EndTurnDecision.ALLOW;
+    }
+
+    /**
+     * P0 (execution audit): the four-state end-turn verdict.
+     *
+     * <p>SAFE/RISK come from the sandbox end turn (the real engine) agreeing with the live numbers.
+     * LETHAL means the sandbox ran the turn and the player would die. UNKNOWN means the sandbox
+     * could not measure it, or the two models disagree -- and "unknown must not default safe".
+     */
+    public enum RiskVerdict { SAFE, RISK, LETHAL, UNKNOWN }
+
+    static RiskVerdict classifyRisk(EndTurnRisk risk, int incoming, int held, int hp, int playerMaxHp) {
+        if (risk == null || !risk.ok) {
+            return RiskVerdict.UNKNOWN;
+        }
+        if (risk.wouldDie) {
+            return RiskVerdict.LETHAL;
+        }
+        int liveLoss = Math.max(0, incoming - held);
+        if (hp > 0 && liveLoss >= hp) {
+            // The sandbox says safe, the live arithmetic says death. Neither is trusted silently.
+            return RiskVerdict.UNKNOWN;
+        }
+        if (risk.hpAfter <= riskMargin(playerMaxHp)) {
+            return RiskVerdict.RISK;
+        }
+        return RiskVerdict.SAFE;
+    }
+
+    /** Probe hook (S351): the four-state verdict for given numbers, without touching the fight. */
+    public static String riskVerdictForTest(int hpBefore, int hpAfter, boolean ok, int incoming,
+                                            int held, int hp, int playerMaxHp) {
+        EndTurnRisk r = new EndTurnRisk(hpBefore, hpAfter, incoming, ok, ok ? null : "test");
+        return Gameplay.classifyRisk(r, incoming, held, hp, playerMaxHp).name();
     }
 
     /** Below this HP after an end turn the player is one hit from death; used by gate and panel. */
@@ -3975,6 +4186,85 @@ public final class Gameplay {
     }
 
     /**
+     * P0 (execution audit): the plan's remaining steps are not trustworthy. 全自动 solves the live
+     * board (the existing no-progress brake bounds it); 半自动 stops and hands control back.
+     *
+     * <p>This is deliberately not "note it and keep walking" (B77): the execution digest is already
+     * the R15-stable profile, so a remaining difference is decision-relevant, not presentation.
+     */
+    private static void recoverDivergedPlan() {
+        String why = "局面与计划不一致（" + divergedWhy + "）；剩下的计划不再可信";
+        Log.warn("plan diverged (" + divergedKind + "): " + divergedWhy);
+        // P2: before paying for a new search, see whether the live board is a LATER step of this
+        // same plan (a step that turned into a no-op, a mod that resolved it early). The plan
+        // recorded the pre-state of every step, so a match proves the remaining steps were searched
+        // from the board in front of us.
+        if (reanchorPlan(Digest.ofCurrentForExecution())) {
+            return;
+        }
+        if (Gameplay.fullAuto()) {
+            if (++autoReplans > FULL_AUTO_MAX_REPLANS) {
+                Gameplay.stopAutopilot(why + "；全自动连续重算没有推进，已停下");
+                return;
+            }
+            if (Gameplay.solveAgainForAutoplay("全自动：局面偏离")) {
+                return;
+            }
+        }
+        Gameplay.stopAutopilot(why + "；点「计算」重算");
+    }
+
+    /**
+     * P2: a diverged plan may still contain the live board as a later step's pre-state. The plan
+     * stored the execution digest before every step, so an exact (stable) match means the rest of
+     * the plan was searched from this position -- resume there instead of paying for a new search.
+     *
+     * @return true when the cursor moved and the remaining plan is trustworthy again
+     */
+    private static boolean reanchorPlan(String liveExecDigest) {
+        if (plan == null || plan.plan == null || liveExecDigest == null) {
+            return false;
+        }
+        String want = Digest.stable(liveExecDigest);
+        // (a) The live board is already the RESULT of a planned step (a mod auto-resolved it, or
+        // the step landed without the settle report). Resume at the next step.
+        for (int i = Gameplay.step; i < plan.executableSteps && i < plan.plan.size(); i++) {
+            Solver.Step s = plan.plan.get(i);
+            if (s != null && s.execDigest != null && Digest.stable(s.execDigest).equals(want)) {
+                return Gameplay.anchorAt(plan, i + 1, "局面与计划后段对齐");
+            }
+        }
+        // (b) The live board is a LATER step's pre-state. Resume there.
+        for (int i = Gameplay.step + 1; i < plan.executableSteps && i < plan.plan.size(); i++) {
+            Solver.Step s = plan.plan.get(i);
+            if (s != null && s.preExecDigest != null
+                    && Digest.stable(s.preExecDigest).equals(want)) {
+                return Gameplay.anchorAt(plan, i, "局面与计划后段对齐");
+            }
+        }
+        return false;
+    }
+
+    private static boolean anchorAt(Solver.Result targetPlan, int at, String why) {
+        Gameplay.step = Math.max(0, Math.min(at, targetPlan.plan == null ? 0 : targetPlan.plan.size()));
+        executedPlan = targetPlan;
+        executedStepsInPlan = Gameplay.step;
+        divergedPlan = null;
+        divergedWhy = "";
+        divergedKind = "";
+        stepTarget = -1;
+        status = why + "：从第 " + Math.min(Gameplay.step + 1, targetPlan.executableSteps)
+                + " 步继续";
+        Log.warn("plan re-anchored at step " + Gameplay.step + " of " + targetPlan.executableSteps);
+        return true;
+    }
+
+    /** Probe hook (S353): the plan-internal re-anchor, without a live settle. */
+    public static boolean reanchorForTest(String liveExecDigest) {
+        return Gameplay.reanchorPlan(liveExecDigest);
+    }
+
+    /**
      * B51: continue 自动出牌 through the 计算 path -- the same sliced, full-budget, cache-aware solve
      * the 计算 button runs. Returns true when the autopilot should keep waiting (a search is in
      * flight, or a cached line was adopted straight away).
@@ -4029,6 +4319,12 @@ public final class Gameplay {
             status = "\u4e0a\u4e00\u6b65\u8fd8\u5728\u6267\u884c\uff08\u7b49\u6e38\u620f\u63a8\u8fdb\uff09";
             return false;
         }
+        // P0 (execution audit): once the settled board disagreed with the plan, no later step of
+        // that plan is allowed to run. A new plan is a different Result, so this clears by identity.
+        if (plan != null && divergedPlan == plan) {
+            status = "计划已失效（" + divergedWhy + "）；点「计算」重算";
+            return false;
+        }
         if (Gameplay.dropStalePlan()) {
             status = "计划已过期（已经进入新回合）；点「计算」重算";
             return false;
@@ -4054,22 +4350,54 @@ public final class Gameplay {
         // 1.8.3 (audit): a route click ("执行到第 N 步") on the padded step IS the player's explicit
         // request. Treat it as acceptance instead of stopping; otherwise stepTarget keeps the tick
         // re-entering this branch every frame, logging "autopilot stopped" in a loop.
+        //
+        // 1.9.6 (user): an acknowledgement no longer covers this step. The report pressed 自动 after
+        // exactly this stop (the old message invited it) and the autopilot walked three padded end
+        // turns into the hit. The padded tail is DISPLAY -- the search never chose those turns -- so
+        // no press can turn it into a plan. Ending a turn is the live end-turn button, autopilot off.
         boolean manualWalk = !autopilot && stepTarget > Gameplay.step;
-        if (step.action != null && step.action.padding && losingAckPlan != plan && !manualWalk) {
+        if (step.action != null && step.action.padding && !manualWalk) {
             quietStopPlan = plan;
             stepTarget = -1;
-            String why = "这条线没有算到胜线；后面的「结束回合」只是把战斗推演到结束"
-                    + "（会一直掉血），不是胜线";
+            String why = "这条线只算到这里；后面的「结束回合」是把战斗推演到结束的示意，不是可执行的计划";
             // 1.8.2: don't stand there ending the padded turns -- solve the live turn again. The
             // real part of the line has already been played; the board now is the quiet turn.
             if (Gameplay.tryQuietReplan(why)) {
                 return false;
             }
             Gameplay.stopAutopilot(why + (quietReplans >= QUIET_REPLAN_MAX
-                    ? "；已自动重算 " + quietReplans + " 次仍没有算出能出牌的线"
+                    ? "；已自动重算 " + quietReplans + " 次仍没有算出新的线"
                     : "")
-                    + "。已停下：点「计算」重算；要按这条线走完，再点一次「自动」");
+                    + "。已停下：点「计算」换一条线（按「自动」会重算当前局面，不会走这条尾巴）；"
+                    + "要结束回合，请关闭自动后手动按");
             return false;
+        }
+        // P1 (execution audit): the executable prefix is a data boundary, not a per-step flag. The
+        // executor can only obtain a step through ExecutableStep; a forecast step has no path to
+        // this handle, so it cannot reach the engine even if its padding mark were lost.
+        Solver.ExecutableStep executable = Gameplay.plan.executableStep(Gameplay.step);
+        if (executable == null) {
+            stepTarget = -1;
+            status = "计划的可执行部分已经走完；后面的回合只是推演，点「计算」换一条线";
+            return false;
+        }
+        step = executable.step();
+        // P0 (execution audit): the board this step was planned from must still be the board in
+        // front of us. The plan carries the execution-profile digest on both sides; a mismatch here
+        // means the remaining steps were ranked on a different position, so none of them may run.
+        int executedPrefix = executedPlan == plan ? executedStepsInPlan : 0;
+        if (step.preExecDigest != null && executedPrefix == Gameplay.step
+                && !Gameplay.fightFinished()) {
+            String liveExec = Digest.ofCurrentForExecution();
+            if (!Digest.stable(liveExec).equals(Digest.stable(step.preExecDigest))) {
+                divergedPlan = plan;
+                divergedKind = "PRE";
+                divergedWhy = "第 " + (Gameplay.step + 1) + " 步之前局面已变（"
+                        + Digest.firstDifference(step.preExecDigest, liveExec) + "）";
+                status = "计划已失效（" + divergedWhy + "）；点「计算」重算";
+                Log.warn("pre-step digest mismatch: " + divergedWhy);
+                return false;
+            }
         }
         if (step.action.isEndTurn()) {
             int turn = GameActionManager.turn;
@@ -4079,8 +4407,24 @@ public final class Gameplay {
                 Gameplay.rememberRisk(turn, hp);
             }
             int playerMaxHp = Gameplay.playerMaxHp();
-            EndTurnDecision endTurnDecision = Gameplay.decideEndTurnRisk(lastRisk, playerMaxHp, !autopilot);
-            Log.info("end-turn risk: " + lastRisk.describe() + " -> " + (Object)((Object)endTurnDecision));
+            // 1.7.4/1.8.2: LIVE facts (intent damage, block) are read before the policy, because the
+            // sandbox and the live fight are two models and P0 classifies their disagreement.
+            int incoming = Gameplay.intentDamage();
+            int held = AbstractDungeon.player == null ? 0 : AbstractDungeon.player.currentBlock;
+            boolean liveHurt = incoming > held;
+            int liveHpLoss = Math.max(0, incoming - held);
+            boolean liveLethal = hp > 0 && liveHpLoss >= hp;
+            // P0 (execution audit): agreement is a verdict; disagreement is UNKNOWN. The sandbox end
+            // turn runs the real engine (Intangible/Buffer/thorns included); the live arithmetic is
+            // only a cross-check. Silently picking one is how the last report was misread.
+            RiskVerdict riskVerdict = Gameplay.classifyRisk(lastRisk, incoming, held, hp, playerMaxHp);
+            boolean riskUnknown = riskVerdict == RiskVerdict.UNKNOWN;
+            boolean liveDisagrees = riskUnknown && lastRisk != null && lastRisk.ok;
+            EndTurnDecision endTurnDecision = Gameplay.decideEndTurnRisk(
+                    lastRisk, playerMaxHp, !autopilot, liveDisagrees);
+            Log.info("end-turn risk: " + lastRisk.describe() + " live=" + incoming + "/" + held
+                    + " verdict=" + riskVerdict + " -> " + endTurnDecision
+                    + (liveDisagrees ? " (disagrees)" : ""));
             // 1.7.4 (user 2026-11-21): the sandbox and the live fight can diverge (that report had
             // digestMatch=false on 92 of 93 steps). When the plan's whole turn is "end turn" while
             // the live hand does hold a playable card, following it means standing there taking the
@@ -4100,9 +4444,6 @@ public final class Gameplay {
             // meant to walk the line was spent on another identical search. Three such presses burned
             // the whole allowance, in 半自动 as well as 全自动. The plain stop below keeps the ack,
             // and the padded-tail replan (a genuinely different board) is untouched.
-            int incoming = Gameplay.intentDamage();
-            int held = AbstractDungeon.player == null ? 0 : AbstractDungeon.player.currentBlock;
-            boolean liveHurt = incoming > held;
             boolean riskHurt = lastRisk != null && lastRisk.ok && lastRisk.damage > 0;
             if ((liveHurt || riskHurt)
                     && Gameplay.turnPlayedNothing(Gameplay.step)
@@ -4110,8 +4451,16 @@ public final class Gameplay {
                     && losingAckPlan != plan) {
                 quietStopPlan = plan;
                 stepTarget = -1;
-                Gameplay.stopAutopilot("计划这一回合不出牌，但手上有可打出的牌、结束回合会掉血"
-                        + "（局面与计划不一致）；已停下：点「计算」换一条线，或再点一次「自动」按这条线走");
+                String why = "计划这一回合不出牌，但手上有可打出的牌、结束回合会掉血"
+                        + "（局面与计划不一致）";
+                // 1.9.6 (user): re-solve the live board instead of walking the line. This is the
+                // 1.8.2 recovery, brought back under the 1.9.5 rules: the allowance is per TURN
+                // (a new turn is a new board) and the bound is ONE, so this is one search per
+                // turn, not the three identical searches the old report burned.
+                if (Gameplay.tryQuietReplan(why)) {
+                    return false;
+                }
+                Gameplay.stopAutopilot(why + "；已停下：点「计算」换一条线，或再点一次「自动」按这条线走");
                 return false;
             }
             // 1.8.3: B220-3 removed the "this end turn would kill you" STOP in autoplay because a
@@ -4120,10 +4469,33 @@ public final class Gameplay {
             // the one case that must not be silent: the plan's end turn would actually kill the
             // player. Near-death (hpAfter <= margin) keeps the panel warning and stays allowed in
             // autoplay -- re-solving on every low-HP turn would turn the fight into a search crawl.
-            // A win/escape line, and a line the player explicitly accepted, are left alone.
-            boolean lethalEndTurn = lastRisk != null && lastRisk.ok && lastRisk.wouldDie;
-            if (autopilot && lethalEndTurn && plan != null && !plan.win && !plan.escaped
-                    && losingAckPlan != plan) {
+            //
+            // 1.8.3 also left an acknowledged line alone, and 1.9.6 (user) removes that exemption:
+            // the report walked turns 7-9 of an all-end-turn line into the hit. The ack ("再点一次
+            // 自动按这条线走") is about walking a line that only ends turns; it cannot authorise an
+            // end turn the solver itself says kills the player.
+            //
+            // P0 (execution audit): UNKNOWN is not LETHAL. When the sandbox could not measure the
+            // turn, or the two models disagree, the honest answer is "cannot tell" -- stop and let
+            // the player decide. This is also what keeps Intangible/Buffer (the sandbox is right,
+            // the live arithmetic is wrong) from being labelled "会死".
+            if (autopilot && (riskUnknown || liveDisagrees) && plan != null
+                    && !plan.win && !plan.escaped) {
+                stepTarget = -1;
+                String whyUnknown = riskUnknown
+                        ? "结束回合的风险无法可靠判断（"
+                                + (lastRisk == null ? "无预测" : lastRisk.error) + "）"
+                        : "结束回合的实机伤害（" + incoming + "，格挡 " + held
+                                + "）与沙盒预测不一致，无法可靠判断是否致命";
+                if (Gameplay.tryQuietReplan(whyUnknown)) {
+                    return false;
+                }
+                Gameplay.stopAutopilot(whyUnknown + "；已停下：先出牌，或点「计算」换一条线");
+                return false;
+            }
+            // LETHAL: the sandbox ran the real engine and says this end turn kills the player.
+            boolean lethalEndTurn = riskVerdict == RiskVerdict.LETHAL;
+            if (autopilot && lethalEndTurn && plan != null && !plan.win && !plan.escaped) {
                 stepTarget = -1;
                 String whyLethal = "结束回合会打出死亡（" + lastRisk.describe() + "）";
                 if (Gameplay.tryQuietReplan(whyLethal)) {
@@ -4131,7 +4503,7 @@ public final class Gameplay {
                 }
                 Gameplay.stopAutopilot(whyLethal + (quietReplans >= QUIET_REPLAN_MAX
                         ? "；已自动重算 " + quietReplans + " 次仍没有更好的线" : "")
-                        + "。已停下：先出牌，或点「计算」换一条线；要按这条线走完，再点一次「自动」");
+                        + "。已停下：先出牌，或点「计算」换一条线；确实要结束回合，请关闭自动后手动按");
                 return false;
             }
             if (endTurnDecision == EndTurnDecision.STOP) {
@@ -4160,6 +4532,12 @@ public final class Gameplay {
         pending = step;
         pendingTurnBefore = GameActionManager.turn;
         settleReportAt = 0L;
+        // 1.9.6 (user): the acknowledgement covers ONE step, the one it answered. It used to live
+        // for the whole plan, so a single press carried turns 7-9 of an end-turn line into the hit.
+        // The next turn is judged again (and re-solved if the hand still disagrees with the plan).
+        if (losingAckPlan == plan) {
+            losingAckPlan = null;
+        }
         // 1.8.2: a real step landed, so the quiet-line allowance starts over. An end turn is not
         // progress by itself -- that is exactly what the allowance exists to bound.
         if (step.action != null && !step.action.isEndTurn()) {
@@ -5450,16 +5828,35 @@ public final class Gameplay {
         // same kind of fact for the live fight and for the plan the search built.
         String livePlays = spirepilot.mirror.PlayTrace.describe(stepTraceMark);
         String liveRng = spirepilot.mirror.RngStamp.of();
-        // B157 (user m14819): "有不对的直接停下来". A step whose settled board differs from the one
-        // the plan recorded means the numbers after it are fiction, so the autopilot stops here and
-        // the plan stays for the player to read. Nothing is recomputed on its own (m16202-2).
+        // P0 (execution audit): compare the EXECUTION profile, not only the search digest. The
+        // search digest is the cheap transposition key; it omits potion slots, relic counters and
+        // orb amounts, which R15 says must be compared. A difference here is decision-relevant: the
+        // remaining steps were ranked on another board, so the plan is not walked any further.
+        Digest.Diff execDiff = Digest.Diff.NONE;
+        String execLive = null;
+        if (!fightEnded && step.execDigest != null) {
+            execLive = Digest.ofCurrentForExecution();
+            execDiff = Digest.classifyForExecution(step.execDigest, execLive);
+        }
+        boolean hasNextStep = plan != null && plan.plan != null && Gameplay.step + 1 < plan.plan.size();
+        boolean rngDiff = !fightEnded && hasNextStep && step.rng != null && !step.rng.isEmpty()
+                && !spirepilot.mirror.RngStamp.same(step.rng);
         boolean diverged = !fightEnded && !stableNow.equals(stableExpected);
+        if (execDiff != Digest.Diff.NONE || diverged || rngDiff) {
+            divergedPlan = plan;
+            divergedKind = execDiff != Digest.Diff.NONE ? execDiff.name()
+                    : (rngDiff ? "RNG" : "SEARCH");
+            divergedWhy = execDiff != Digest.Diff.NONE
+                    ? Digest.firstDifference(step.execDigest, execLive)
+                    : (rngDiff ? "随机位置与计划不同"
+                            : Digest.firstDifference(step.digest, digestNow));
+            Log.warn("step " + (Gameplay.step + 1) + " diverged from the plan: kind="
+                    + divergedKind + " first=" + divergedWhy
+                    + " rng=" + (rngDiff ? "DIFFERS" : "same"));
+        }
         if (diverged) {
-            // B77 (m21571): STS2 behaviour, as asked -- deploy the plan, and only pause when the card
-            // or the potion it names is not there. A board that came out slightly differently is not a
-            // reason to throw the plan away: dropping it here is exactly what ended fight after fight
-            // with "第 N 步与预测不一致（局面变了），已作废计划". Note it and keep walking; the next
-            // step that needs a card we do not have pauses by itself (see fail()).
+            // Keep the evidence line (play trace, RNG positions) for the log; the policy is the
+            // divergence flag above, not "note and keep walking".
             Gameplay.noteDriftAndContinue(step, digestNow, livePlays, liveRng);
         } else if (!fightEnded && step.action != null && step.action.isEndTurn()
                 && !step.plays.isEmpty()) {
@@ -5481,13 +5878,19 @@ public final class Gameplay {
         }
         Gameplay.syncMarkers();
         ++verified;
+        if (executedPlan != Gameplay.plan) {
+            executedPlan = Gameplay.plan;
+            executedStepsInPlan = 0;
+        }
+        ++executedStepsInPlan;
         // B77 (user m21571): a board that came out slightly differently is NOT a reason to stop --
         // noteDriftAndContinue above already printed both sides and said the plan keeps running. The
         // old stop branch here contradicted that promise and stopped the autopilot on things like a
         // temp card sitting in the discard pile rather than the exhaust pile (FrierenMod 魔力).
         // A step that really needs a card the fight no longer has pauses by itself in fail().
         status = "\u7b2c " + ++Gameplay.step + "/" + Gameplay.plan.plan.size() + " \u6b65\u5df2\u6821\u9a8c"
-                + (diverged ? "\uff08\u4e0e\u9884\u6d4b\u7565\u6709\u51fa\u5165\uff0c\u7ee7\u7eed\uff09" : "");
+                + (plan != null && divergedPlan == plan
+                        ? "\uff08\u4e0e\u9884\u6d4b\u6709\u51fa\u5165\uff0c\u8ba1\u5212\u5df2\u5931\u6548\uff09" : "");
         if (Gameplay.step >= Gameplay.plan.plan.size()) {
             status = "\u8ba1\u5212\u6267\u884c\u5b8c\u6bd5\uff08" + (Gameplay.plan.win ? "\u80dc\u7ebf" : (Gameplay.plan.escaped ? "\u9003\u8dd1" : "\u672a\u80dc")) + "\uff09";
         }
@@ -5618,14 +6021,23 @@ public final class Gameplay {
 
     public static void toggleAutopilot() {
         Hud.demoOff();
+        // 1.9.6 (user): 自动 on a padded (display) step is a request to SOLVE the live board, not to
+        // walk a line the search never chose. The report pressed 自动 after the padded-tail stop and
+        // walked three display end turns into the hit; the ack no longer covers padding, so this
+        // press has to mean the useful thing instead of re-raising the same stop.
+        if (!autopilot && plan != null && plan.plan != null && step >= 0 && step < plan.plan.size()
+                && plan.plan.get(step) != null && plan.plan.get(step).action != null
+                && plan.plan.get(step).action.padding) {
+            Gameplay.startQuickSolve(true);
+            return;
+        }
         // 1.8.2: pressing 自动 after a "this line only ends turns" stop is the player's explicit
-        // "walk it anyway". Remember that for THIS plan, so the same stop is not raised again and
-        // the button is not a dead end. A fresh 计算 clears both flags.
+        // "walk it anyway". Remember that for THIS plan -- one step only (executeStepInternal
+        // clears it once the step lands). A fresh 计算 clears it too.
         if (!autopilot && plan != null && quietStopPlan == plan) {
             losingAckPlan = plan;
-            // 1.9.5 (user): this press IS the confirmation. The stop that left quietStopPlan behind
-            // already said what the line is (a padded tail / a plan that mistrusts the live hand);
-            // asking the weak-line gate for a SECOND press made the message's "再点一次自动" false.
+            // 1.9.5 (user): this press IS the confirmation, so the weak-line gate must not ask for
+            // a SECOND press (the stop already said what the line is).
             weakConfirmed = true;
         }
         if (!autopilot && !Gameplay.hasPlan()) {
@@ -5932,6 +6344,23 @@ public final class Gameplay {
     /** Probe hook (S335): the documented bound itself, so a gate never hard-codes it. */
     public static int quietReplanMaxForTest() {
         return QUIET_REPLAN_MAX;
+    }
+
+    /** Probe hook (S350): the plan's remaining steps have been invalidated by a live mismatch. */
+    public static boolean planDivergedForTest() {
+        return plan != null && divergedPlan == plan;
+    }
+
+    /** Probe hook (S350): why the plan was invalidated. */
+    public static String planDivergedWhyForTest() {
+        return divergedWhy;
+    }
+
+    /** Probe hook (S347): the live numbers the lethal-end-turn vote reads. */
+    public static String endTurnNumbersForTest() {
+        int block = AbstractDungeon.player == null ? 0 : AbstractDungeon.player.currentBlock;
+        return "incoming=" + Gameplay.intentDamage() + " block=" + block
+                + " hp=" + Gameplay.currentHp() + " playable=" + Gameplay.playableHandCount();
     }
 
     /** Probe hook (S127): feed the drift path one step, to prove it no longer drops the plan. */

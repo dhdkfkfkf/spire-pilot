@@ -43,6 +43,24 @@ public final class Digest {
     }
 
     public static String ofCurrent() {
+        return ofCurrent(keyExtras);
+    }
+
+    /**
+     * P0 (execution audit): the digest used to verify a plan against the live fight. It is the same
+     * readable fingerprint with the decision-relevant extras ALWAYS on -- potion slots, relic
+     * counters and orb amounts (R15 in docs/JUDGMENT.md says relic counters must be compared).
+     *
+     * <p>This is deliberately a different profile from {@link #ofCurrent()}: the search key must
+     * stay cheap and byte-identical (S291/ROADMAP-1.8), while execution correctness must not miss a
+     * consumed relic counter or a changed orb. Do not switch the search default; use this method at
+     * the execution boundary only.
+     */
+    public static String ofCurrentForExecution() {
+        return ofCurrent(true);
+    }
+
+    public static String ofCurrent(boolean extras) {
         // B192 round 2 (upstream 1.0.4): own the live mod statics BEFORE the digest is taken. The
         // quick-search pre-check compares this digest against one taken after the capture; when the
         // capture registers a new dynamic root (a pet field that was null a moment ago, say) the
@@ -69,10 +87,10 @@ public final class Digest {
                         .append(" e=").append(EnergyPanel.totalCount)
                         .append(" st=").append(p.stance == null ? "-" : p.stance.name)
                         .append(" pw=").append(powers(p.powers))
-                        .append(" rl=").append(relics(p.relics))
-                        .append(" or=").append(orbs(p.orbs));
-                // G2: potion slots only enter the key when keyExtras is on. Off => byte-identical.
-                if (keyExtras) {
+                        .append(" rl=").append(relics(p.relics, extras))
+                        .append(" or=").append(orbs(p.orbs, extras));
+                // G2: potion slots only enter the key when the profile asks for them.
+                if (extras) {
                     sb.append(" ep=").append(potionSlots(p.potions));
                 }
                 // FGO keeps its gauge in a mod static scalar, not on the player. Without it two
@@ -139,6 +157,160 @@ public final class Digest {
     }
 
     /**
+     * P0 (execution audit): how a settled live board differs from the board the plan predicted.
+     *
+     * <p>NONE means the stable digests are equal. RESOURCE means a decision-relevant resource moved
+     * (HP/block/energy/powers/potions/relic counters/orbs): the step itself completed, but the rest
+     * of the plan was ranked on different numbers. POSITION means the position itself moved (turn,
+     * hand/piles, monster state): the cursor's remaining steps may not even apply. UNKNOWN means a
+     * segment we cannot attribute -- mod bridges, static battle entities, or an unreadable state.
+     *
+     * <p>The policy in {@code Gameplay} treats RESOURCE/POSITION/UNKNOWN as "the remaining plan is
+     * not trustworthy"; only NONE continues. This classification replaces the old note-and-continue
+     * drift branch.
+     */
+    public enum Diff { NONE, RESOURCE, POSITION, UNKNOWN }
+
+    public static Diff classifyForExecution(String expectedDigest, String actualDigest) {
+        String expected = stable(expectedDigest == null ? "" : expectedDigest);
+        String actual = stable(actualDigest == null ? "" : actualDigest);
+        if (expected.equals(actual)) {
+            return Diff.NONE;
+        }
+        if (expected.contains("unreadable:") || actual.contains("unreadable:")) {
+            return Diff.UNKNOWN;
+        }
+        String[] es = expected.split("\\|");
+        String[] as = actual.split("\\|");
+        if (es.length != as.length) {
+            return Diff.UNKNOWN;
+        }
+        Diff worst = Diff.NONE;
+        for (int i = 0; i < es.length; i++) {
+            String x = es[i].trim();
+            String y = as[i].trim();
+            if (x.equals(y)) {
+                continue;
+            }
+            worst = worse(worst, classifySegment(x, y));
+        }
+        return worst;
+    }
+
+    /** The first segment/token that differs, for the stop line and the log. Never null. */
+    public static String firstDifference(String expectedDigest, String actualDigest) {
+        String expected = stable(expectedDigest == null ? "" : expectedDigest);
+        String actual = stable(actualDigest == null ? "" : actualDigest);
+        if (expected.equals(actual)) {
+            return "none";
+        }
+        String[] es = expected.split("\\|");
+        String[] as = actual.split("\\|");
+        int n = Math.min(es.length, as.length);
+        for (int i = 0; i < n; i++) {
+            String x = es[i].trim();
+            String y = as[i].trim();
+            if (x.equals(y)) {
+                continue;
+            }
+            String[] xs = x.split(" ");
+            String[] ys = y.split(" ");
+            for (int k = 0; k < Math.min(xs.length, ys.length); k++) {
+                if (!xs[k].equals(ys[k])) {
+                    return xs[k] + " -> " + ys[k];
+                }
+            }
+            return x + " -> " + y;
+        }
+        return "segment count " + es.length + " -> " + as.length;
+    }
+
+    private static Diff classifySegment(String x, String y) {
+        String tag = segmentTag(x);
+        if ("t".equals(tag) || "M".equals(tag)) {
+            return Diff.POSITION;
+        }
+        if ("sc".equals(tag)) {
+            return Diff.UNKNOWN;
+        }
+        if ("P".equals(tag)) {
+            return classifyPlayer(x, y);
+        }
+        return Diff.UNKNOWN;
+    }
+
+    /**
+     * The player segment's fields, sliced on the known key boundaries. Values may contain spaces
+     * ("rl=Burning Blood", "ep=Potion Slot"), so splitting on spaces would cut a value in half and
+     * misattribute it -- the P0 gate caught exactly that.
+     */
+    private static final java.util.regex.Pattern PLAYER_KEY = java.util.regex.Pattern.compile(
+            "(?:^|\\s)(hp|b|e|st|pw|rl|or|ep|H|D|X|E|np|fern|zx|sz)=");
+
+    private static java.util.Map<String, String> playerFields(String segment) {
+        java.util.LinkedHashMap<String, String> out = new java.util.LinkedHashMap<String, String>();
+        java.util.regex.Matcher m = PLAYER_KEY.matcher(segment);
+        java.util.ArrayList<String> keys = new java.util.ArrayList<String>();
+        java.util.ArrayList<Integer> keyStarts = new java.util.ArrayList<Integer>();
+        java.util.ArrayList<Integer> valueStarts = new java.util.ArrayList<Integer>();
+        while (m.find()) {
+            keys.add(m.group(1));
+            keyStarts.add(m.start());
+            valueStarts.add(m.end());
+        }
+        for (int i = 0; i < keys.size(); i++) {
+            int end = i + 1 < keys.size() ? keyStarts.get(i + 1) : segment.length();
+            out.put(keys.get(i), segment.substring(valueStarts.get(i), end).trim());
+        }
+        return out;
+    }
+
+    private static Diff classifyPlayer(String x, String y) {
+        java.util.Map<String, String> xs = playerFields(x);
+        java.util.Map<String, String> ys = playerFields(y);
+        if (!xs.keySet().equals(ys.keySet())) {
+            return Diff.UNKNOWN;
+        }
+        Diff worst = Diff.NONE;
+        for (String key : xs.keySet()) {
+            if (xs.get(key).equals(ys.get(key))) {
+                continue;
+            }
+            if ("H".equals(key) || "D".equals(key) || "X".equals(key) || "E".equals(key)) {
+                worst = worse(worst, Diff.POSITION);
+            } else if ("hp".equals(key) || "b".equals(key) || "e".equals(key)
+                    || "st".equals(key) || "pw".equals(key) || "rl".equals(key)
+                    || "or".equals(key) || "ep".equals(key)) {
+                worst = worse(worst, Diff.RESOURCE);
+            } else {
+                // Mod bridges (np/fern/zx/sz) and anything we cannot attribute.
+                worst = worse(worst, Diff.UNKNOWN);
+            }
+        }
+        return worst;
+    }
+
+    private static String segmentTag(String segment) {
+        if (segment.startsWith("t=")) {
+            return "t";
+        }
+        if (segment.equals("P") || segment.startsWith("P ")) {
+            return "P";
+        }
+        if (segment.startsWith("M")) {
+            return "M";
+        }
+        if (segment.startsWith("sc=")) {
+            return "sc";
+        }
+        return "?";
+    }
+
+    private static Diff worse(Diff a, Diff b) {
+        return a.ordinal() >= b.ordinal() ? a : b;
+    }
+
+    /**
      * The prediction-stable part of a digest: what a plan step must reproduce.
      *
      * <p>Two things in the raw digest are transient and must never decide whether a plan was right:
@@ -192,8 +364,11 @@ public final class Digest {
         // "only transient fields moved" check fire on the wrong field. Strip the four tokens
         // wherever they appear in a segment.
         String s = sb.toString();
-        s = s.replaceAll(" ph=\\S+", "").replaceAll(" q=\\S+", "")
-                .replaceAll(" use=\\S+", "").replaceAll(" end=\\S+", "");
+        // P0 fix: `\S` includes the segment separator `|`, so `end=\S+` used to eat the `|` before
+        // `P` and merge the player segment into the turn segment. Equality still worked (both sides
+        // merged the same way), but any per-segment reader saw the player tokens as part of `t=`.
+        s = s.replaceAll(" ph=[^\\s|]+", "").replaceAll(" q=[^\\s|]+", "")
+                .replaceAll(" use=[^\\s|]+", "").replaceAll(" end=[^\\s|]+", "");
         return s;
     }
 
@@ -363,7 +538,7 @@ public final class Digest {
         return sb.toString();
     }
 
-    private static String relics(List<AbstractRelic> rs) {
+    private static String relics(List<AbstractRelic> rs, boolean extras) {
         if (rs == null || rs.isEmpty()) {
             return "-";
         }
@@ -375,7 +550,7 @@ public final class Digest {
             }
             if (r == null) {
                 sb.append("?");
-            } else if (keyExtras) {
+            } else if (extras) {
                 // G2: fold the relic's counter in so a Nunchaku at 0 and at 7 differ.
                 sb.append(r.relicId).append('#').append(r.counter);
             } else {
@@ -385,7 +560,7 @@ public final class Digest {
         return sb.toString();
     }
 
-    private static String orbs(List<com.megacrit.cardcrawl.orbs.AbstractOrb> os) {
+    private static String orbs(List<com.megacrit.cardcrawl.orbs.AbstractOrb> os, boolean extras) {
         if (os == null || os.isEmpty()) {
             return "-";
         }
@@ -397,7 +572,7 @@ public final class Digest {
             }
             if (o == null) {
                 sb.append("?");
-            } else if (keyExtras) {
+            } else if (extras) {
                 // G2: append evoke/passive amounts; a field we cannot read is "-".
                 String evoke;
                 String passive;

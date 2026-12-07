@@ -3517,8 +3517,9 @@ public final class Probe {
                 // "this is the whole fight, and you die here". They are not search decisions, but
                 // autopilot walked them one after another: the 1.7.4 hand guard only fires while the
                 // live hand can play AND the hit is predicted, so a tail turn that drew unplayable
-                // cards bled the player out. The tail must stop the autopilot at its first step, and
-                // a second 自动 press is the explicit "walk this line anyway".
+                // cards bled the player out. The tail must stop the autopilot at its first step.
+                // 1.9.6 (user): a second 自动 press SOLVES the live board; the display tail is never
+                // walked, acknowledged or not.
                 Synthetic.Spec spec = new Synthetic.Spec();
                 spec.seed = 9331L;
                 spec.maxHealth = 80;
@@ -3543,12 +3544,14 @@ public final class Probe {
                 boolean stayed = Gameplay.currentStep() == 0 && !Gameplay.pendingForTest();
                 boolean planKept = Gameplay.currentPlan() != null;
                 boolean turnHeld = GameActionManager.turn == turnBefore;
-                // The second 自动 press is the player accepting this exact line; the same step runs.
+                // 1.9.6: the second 自动 press starts a solve of the live board; nothing walks.
                 Gameplay.toggleAutopilot();
+                boolean ackSolves = Gameplay.quickSearching() || Gameplay.solveQueuedForTest();
                 boolean ranAfterAck = Gameplay.executeStep();
                 Log.info("  S335: ran=" + ran + " stopped=" + stopped + " stayed=" + stayed
                         + " kept=" + planKept + " turnHeld=" + turnHeld + " noResolve=" + noResolve
-                        + " ackRan=" + ranAfterAck + " stop='" + stop + "'");
+                        + " ackSolves=" + ackSolves + " ackRan=" + ranAfterAck
+                        + " stop='" + stop + "'");
                 Probe.check(!ran, "the padded end turn is not submitted on the first pass", "");
                 Probe.check(stopped && stayed && turnHeld,
                         "the autopilot stops at the padded step with the cursor and turn untouched", "");
@@ -3556,7 +3559,8 @@ public final class Probe {
                 Probe.check(stop.contains("推演到结束"),
                         "the stop says the tail is the display continuation, not a winning line", stop);
                 Probe.check(noResolve, "an exhausted allowance stops plainly instead of searching", "");
-                Probe.check(ranAfterAck, "pressing 自动 again walks the line the player accepted", "");
+                Probe.check(ackSolves && !ranAfterAck,
+                        "pressing 自动 again solves the board instead of walking the display tail", "");
                 Gameplay.reset();
             }
         });
@@ -3588,13 +3592,13 @@ public final class Probe {
                 Gameplay.installPlanForTest(r, 0);
                 int hp = com.megacrit.cardcrawl.dungeons.AbstractDungeon.player.currentHealth;
                 Gameplay.riskAtCursorForTest(new Gameplay.EndTurnRisk(hp, hp, 0, true, null));
+                // 1.9.6 (user): with the allowance already spent, the guard stops plainly. The
+                // fresh-allowance re-solve path is S348's job; this gate is about the plain stop and
+                // the player's acknowledgement.
+                Gameplay.setQuietReplansForTest(Gameplay.quietReplanMaxForTest());
                 boolean ran = Gameplay.executeStep();
                 boolean stopped = !Gameplay.autopilot();
                 boolean stayed = Gameplay.currentStep() == 0 && !Gameplay.pendingForTest();
-                // 1.9.5 (user): the guard stops; it does NOT re-solve. Two of its conditions are live
-                // facts a search cannot change, and the sandbox that mispriced the hit answers the
-                // same way again. The re-solve also cleared quietStopPlan, so the player's 自动 press
-                // was spent on another identical search instead of walking the line.
                 boolean replanned = Gameplay.quickSearching() || Gameplay.solveQueuedForTest();
                 int allowance = Gameplay.quietReplansForTest();
                 // The ack must survive the stop AND be one press: 自动 marks THIS plan, autoplay
@@ -3611,9 +3615,9 @@ public final class Probe {
                 Probe.check(!ran && stopped && stayed,
                         "a safe-looking end turn is still refused while the live intent would hit", "");
                 Probe.check(!replanned,
-                        "the live-hand guard stops plainly instead of re-solving the same board", "");
-                Probe.check(allowance == 0,
-                        "the guard does not spend the allowance (半自动's 自动 press must not be a re-solve)",
+                        "an exhausted allowance stops plainly instead of searching again", "");
+                Probe.check(allowance == Gameplay.quietReplanMaxForTest(),
+                        "the plain stop does not spend more of the allowance",
                         "allowance=" + allowance);
                 Probe.check(ackStarted && !ackSearched,
                         "ONE 自动 press walks the accepted line instead of starting another search", "");
@@ -9196,6 +9200,455 @@ public final class Probe {
                 } finally {
                     try { Gameplay.reset(); } catch (Throwable ignored) { }
                     try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
+        Probe.core("S346 1.9.6: an acknowledged quiet line still stops at a lethal end turn",
+                new Runnable(){
+            @Override
+            public void run() {
+                // User report 2026-12-07: the autopilot walked turns 7-9 of an all-end-turn line and
+                // died. The line had been acknowledged ("再点一次自动按这条线走"); that press also
+                // disabled the lethal brake, so the end turn the panel itself marked 会死 was
+                // submitted. The ack is about walking a quiet line, not about accepting death.
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9346L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Defend_R", "Bash"};
+                    // Bite on the opening turn, so the live hand guard's HURT vote is real.
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.LouseNormal"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    PlanCache.clear();
+                    Gameplay.reset();
+                    Action end = Action.endTurn();
+                    Solver.Result r = Solver.resultForTest(Arrays.asList(end),
+                            new int[]{GameActionManager.turn}, new int[]{80});
+                    Gameplay.installPlanForTest(r, 0);
+                    int hp = com.megacrit.cardcrawl.dungeons.AbstractDungeon.player.currentHealth;
+                    // 1) A safe prediction lets the quiet hand guard stop and keep the plan.
+                    Gameplay.riskAtCursorForTest(new Gameplay.EndTurnRisk(hp, hp, 0, true, null));
+                    // Exhaust the allowance so the first stop is the plain one this gate acknowledges.
+                    Gameplay.setQuietReplansForTest(Gameplay.quietReplanMaxForTest());
+                    boolean quietRan = Gameplay.executeStep();
+                    boolean quietStopped = !Gameplay.autopilot();
+                    boolean quietKept = Gameplay.currentPlan() == r;
+                    // 2) The player takes the stop's offer and acknowledges THIS line.
+                    Gameplay.toggleAutopilot();
+                    boolean ackedAutopilot = Gameplay.autopilot();
+                    // 3) The next end turn is lethal. The acknowledgement must not cover it.
+                    Gameplay.riskAtCursorForTest(new Gameplay.EndTurnRisk(hp, 0, 30, true, null));
+                    boolean ran = Gameplay.executeStep();
+                    boolean stopped = !Gameplay.autopilot();
+                    boolean stayed = Gameplay.currentStep() == 0 && !Gameplay.pendingForTest();
+                    boolean recovered = Gameplay.quickSearching() || Gameplay.solveQueuedForTest();
+                    String stop = Gameplay.stopNoteForTest();
+                    Log.info("  S346: quietRan=" + quietRan + " quietStopped=" + quietStopped
+                            + " kept=" + quietKept + " acked=" + ackedAutopilot
+                            + " ran=" + ran + " stopped=" + stopped + " stayed=" + stayed
+                            + " recovered=" + recovered + " stop='" + stop + "'");
+                    Probe.check(!quietRan && quietStopped && quietKept,
+                            "S346 the quiet hand guard stops first and keeps the plan", "");
+                    Probe.check(ackedAutopilot,
+                            "S346 the player's 自动 press acknowledges the line", "");
+                    Probe.check(!ran && stopped && stayed,
+                            "S346 an acknowledged line is STILL not allowed to end a lethal turn", "");
+                    // A recovery search replaces the stop note with its own status (B195), so the
+                    // proof is "refused and either re-solving or explaining the death".
+                    Probe.check(recovered || stop.contains("死亡"),
+                            "S346 the lethal turn is refused (recovery or explicit stop)", stop);
+                } catch (Throwable t) {
+                    Probe.check(false, "S346 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { Gameplay.reset(); } catch (Throwable ignored) { }
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
+        Probe.core("S347 P0: a live/sandbox damage disagreement is UNKNOWN, not certain death",
+                new Runnable(){
+            @Override
+            public void run() {
+                // The same report: the panel said "预计掉 9 血" while the live intent was at least
+                // 21 -- the sandbox under-counted. The live numbers must be a vote of their own, or
+                // an under-predicting sandbox turns the brake off exactly when it is needed.
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9336L;
+                    spec.maxHealth = 5;
+                    // Unplayable hand: the hand guard cannot be the one that fires.
+                    spec.deck = new String[]{"AscendersBane", "AscendersBane", "AscendersBane",
+                            "AscendersBane", "AscendersBane"};
+                    // Seed 9336's Louse opens with Bite; at 5 HP the live intent is lethal.
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.LouseNormal"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    PlanCache.clear();
+                    Gameplay.reset();
+                    Action end = Action.endTurn();
+                    Solver.Result r = Solver.resultForTest(Arrays.asList(end),
+                            new int[]{GameActionManager.turn}, new int[]{5});
+                    Gameplay.installPlanForTest(r, 0);
+                    int hp = com.megacrit.cardcrawl.dungeons.AbstractDungeon.player.currentHealth;
+                    // The sandbox prediction is SAFE; only the live intent is lethal (bite >= 5).
+                    Gameplay.riskAtCursorForTest(new Gameplay.EndTurnRisk(hp, hp, 0, true, null));
+                    String numbers = Gameplay.endTurnNumbersForTest();
+                    boolean ran = Gameplay.executeStep();
+                    boolean stopped = !Gameplay.autopilot();
+                    boolean stayed = Gameplay.currentStep() == 0 && !Gameplay.pendingForTest();
+                    boolean recovered = Gameplay.quickSearching() || Gameplay.solveQueuedForTest();
+                    String stop = Gameplay.stopNoteForTest();
+                    Log.info("  S347: hp=" + hp + " " + numbers + " ran=" + ran + " stopped=" + stopped
+                            + " stayed=" + stayed + " recovered=" + recovered + " stop='" + stop + "'");
+                    Probe.check(!ran && stopped && stayed,
+                            "S347 a live/sandbox disagreement refuses the end turn", "");
+                    Probe.check(recovered || stop.contains("无法可靠判断") || stop.contains("不一致"),
+                            "S347 the disagreement is reported as UNKNOWN, not as certain death", stop);
+                } catch (Throwable t) {
+                    Probe.check(false, "S347 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { Gameplay.reset(); } catch (Throwable ignored) { }
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
+        Probe.core("S348 1.9.6: the live-hand guard re-solves the live turn instead of walking it",
+                new Runnable(){
+            @Override
+            public void run() {
+                // 1.9.6 (user): the report's line kept ending turns while the hand could act. With a
+                // fresh per-turn allowance the guard solves the board it is standing on (the 1.8.2
+                // recovery) instead of stopping and waiting for the player to walk the line.
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9336L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Defend_R", "Bash"};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.LouseNormal"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    PlanCache.clear();
+                    Gameplay.reset();
+                    Action end = Action.endTurn();
+                    Solver.Result r = Solver.resultForTest(Arrays.asList(end),
+                            new int[]{GameActionManager.turn}, new int[]{80});
+                    Gameplay.installPlanForTest(r, 0);
+                    int hp = com.megacrit.cardcrawl.dungeons.AbstractDungeon.player.currentHealth;
+                    Gameplay.riskAtCursorForTest(new Gameplay.EndTurnRisk(hp, hp, 0, true, null));
+                    boolean ran = Gameplay.executeStep();
+                    boolean replanned = Gameplay.quickSearching() || Gameplay.solveQueuedForTest();
+                    boolean stopped = !Gameplay.autopilot();
+                    int allowance = Gameplay.quietReplansForTest();
+                    Log.info("  S348: ran=" + ran + " replanned=" + replanned
+                            + " stopped=" + stopped + " allowance=" + allowance);
+                    Probe.check(!ran, "S348 the quiet end turn is not submitted", "");
+                    Probe.check(replanned, "S348 the guard starts a search on the live board", "");
+                    Probe.check(stopped && allowance == 1,
+                            "S348 the recovery is one bounded attempt (the autopilot waits for it)", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S348 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { Gameplay.reset(); } catch (Throwable ignored) { }
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
+        Probe.core("S349 P0: an execution-digest mismatch is classified by decision impact",
+                new Runnable(){
+            @Override
+            public void run() {
+                // P0: the executor no longer treats every difference the same. Transient queue
+                // fields are ignored; a resource moved (HP/potions/relic counters/orbs) invalidates
+                // the remaining ranking; the position moved (hand/piles/turn/monster) may not even
+                // apply; anything unattributable is UNKNOWN.
+                try {
+                    String base = "t=3 ph=WAITING_ON_USER q=0/0/0 use=0 end=0"
+                            + " | P hp=70/80 b=0 e=3 st=- pw=- rl=Burning Blood or=- ep=Potion Slot"
+                            + " H=Strike_R D=Defend_R X=- E=-"
+                            + " | M0=JawWorm:44/44 b=0 in=ATTACK mv=1 dm=11 pw=- d=00";
+                    String transientOnly = base.replace("ph=WAITING_ON_USER", "ph=EXECUTING_ACTIONS")
+                            .replace("q=0/0/0", "q=3/1/0").replace("use=0", "use=1");
+                    String hpMoved = base.replace("hp=70/80", "hp=69/80");
+                    String relicMoved = base.replace("rl=Burning Blood", "rl=Burning Blood#7");
+                    String potionMoved = base.replace("ep=Potion Slot", "ep=Fire Potion");
+                    String handMoved = base.replace("H=Strike_R", "H=Defend_R");
+                    String intentMoved = base.replace("dm=11", "dm=7");
+                    String modA = base + " | zx=a";
+                    String modB = base + " | zx=b";
+                    String unreadable = base + " | unreadable:NPE";
+                    String money = Digest.classifyForExecution(base, hpMoved).name();
+                    Log.info("  S349: none=" + Digest.classifyForExecution(base, base)
+                            + " transient=" + Digest.classifyForExecution(base, transientOnly)
+                            + " hp=" + money
+                            + " relic=" + Digest.classifyForExecution(base, relicMoved)
+                            + " potion=" + Digest.classifyForExecution(base, potionMoved)
+                            + " hand=" + Digest.classifyForExecution(base, handMoved)
+                            + " intent=" + Digest.classifyForExecution(base, intentMoved)
+                            + " mod=" + Digest.classifyForExecution(modA, modB)
+                            + " unreadable=" + Digest.classifyForExecution(base, unreadable));
+                    Probe.check(Digest.classifyForExecution(base, base) == Digest.Diff.NONE,
+                            "S349 equal boards are NONE", "");
+                    Probe.check(Digest.classifyForExecution(base, transientOnly) == Digest.Diff.NONE,
+                            "S349 action-manager phase/queues are transient, not drift", "");
+                    Probe.check(money.equals("RESOURCE")
+                                    && Digest.classifyForExecution(base, relicMoved) == Digest.Diff.RESOURCE
+                                    && Digest.classifyForExecution(base, potionMoved) == Digest.Diff.RESOURCE,
+                            "S349 HP, potion slots and relic counters are RESOURCE", money);
+                    Probe.check(Digest.classifyForExecution(base, handMoved) == Digest.Diff.POSITION
+                                    && Digest.classifyForExecution(base, intentMoved) == Digest.Diff.POSITION,
+                            "S349 hand/piles and living-monster state are POSITION", "");
+                    Probe.check(Digest.classifyForExecution(modA, modB) == Digest.Diff.UNKNOWN
+                                    && Digest.classifyForExecution(base, unreadable) == Digest.Diff.UNKNOWN,
+                            "S349 unattributable/mod/unreadable differences are UNKNOWN", "");
+                    Probe.check(!Digest.firstDifference(base, hpMoved).equals("none"),
+                            "S349 the first difference names the field", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S349 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S350 P0: a step whose pre-state no longer matches the live board is refused",
+                new Runnable(){
+            @Override
+            public void run() {
+                // P0: the step carries the execution-profile digest it was planned from. If the
+                // settled live board is not that board, the rest of the plan is not walked.
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9350L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Defend_R", "Bash"};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    PlanCache.clear();
+                    Gameplay.reset();
+                    Action end = Action.endTurn();
+                    Solver.Result r = Solver.resultForTest(Arrays.asList(end),
+                            new int[]{GameActionManager.turn}, new int[]{80},
+                            "stale-pre-state", "stale-post-state");
+                    Gameplay.installPlanForTest(r, 0);
+                    boolean ran = Gameplay.executeStep();
+                    boolean diverged = Gameplay.planDivergedForTest();
+                    String why = Gameplay.planDivergedWhyForTest();
+                    boolean stayed = Gameplay.currentStep() == 0 && !Gameplay.pendingForTest();
+                    Log.info("  S350: ran=" + ran + " diverged=" + diverged
+                            + " stayed=" + stayed + " why='" + why + "'");
+                    Probe.check(!ran && stayed,
+                            "S350 the step whose pre-state moved is not submitted", "");
+                    Probe.check(diverged && why.contains("之前局面已变"),
+                            "S350 the plan is invalidated before the step runs", why);
+                } catch (Throwable t) {
+                    Probe.check(false, "S350 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { Gameplay.reset(); } catch (Throwable ignored) { }
+                    try { World.forceRestore(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
+        Probe.core("S351 P0: the end-turn risk is four-state, and disagreement is UNKNOWN",
+                new Runnable(){
+            @Override
+            public void run() {
+                // SAFE/RISK are the sandbox's verdict; LETHAL is the sandbox saying the turn kills;
+                // UNKNOWN is "could not measure" or "the two models disagree" -- never default-safe.
+                String safe = Gameplay.riskVerdictForTest(80, 76, true, 4, 0, 80, 80);
+                String risk = Gameplay.riskVerdictForTest(80, 6, true, 0, 0, 80, 80);
+                String lethal = Gameplay.riskVerdictForTest(10, 0, true, 12, 0, 10, 80);
+                String unknown = Gameplay.riskVerdictForTest(80, 80, false, 0, 0, 80, 80);
+                String disagrees = Gameplay.riskVerdictForTest(5, 5, true, 6, 0, 5, 80);
+                Log.info("  S351: safe=" + safe + " risk=" + risk + " lethal=" + lethal
+                        + " unknown=" + unknown + " disagrees=" + disagrees);
+                Probe.check("SAFE".equals(safe), "S351 a measured safe end turn is SAFE", safe);
+                Probe.check("RISK".equals(risk), "S351 a near-death end turn is RISK", risk);
+                Probe.check("LETHAL".equals(lethal), "S351 the sandbox saying death is LETHAL", lethal);
+                Probe.check("UNKNOWN".equals(unknown), "S351 an unmeasurable end turn is UNKNOWN", unknown);
+                Probe.check("UNKNOWN".equals(disagrees),
+                        "S351 sandbox-safe vs live-lethal is UNKNOWN, not LETHAL", disagrees);
+            }
+        });
+
+        Probe.core("S352 P1: a forecast step has no path to the executor's step type",
+                new Runnable(){
+            @Override
+            public void run() {
+                // P1: the executor obtains a step only through Result.executableStep(int), which
+                // refuses every index at or past executableSteps. The forecast is a separate data
+                // type with no Action/Step accessor, so it cannot be submitted.
+                try {
+                    Action pad = Action.endTurn();
+                    pad.padding = true;
+                    Solver.Result padded = Solver.resultForTest(Arrays.asList(pad),
+                            new int[]{3}, new int[]{80});
+                    Action end = Action.endTurn();
+                    Solver.Result executable = Solver.resultForTest(Arrays.asList(end),
+                            new int[]{3}, new int[]{80});
+                    Solver.Forecast forecast = padded.forecast();
+                    boolean noHandle = padded.executableStep(0) == null;
+                    boolean oneForecast = forecast.size() == 1 && forecast.get(0) != null
+                            && forecast.get(0).label.contains("结束回合");
+                    boolean handle = executable.executableStep(0) != null
+                            && executable.executableStep(0).step() != null
+                            && executable.executableStep(1) == null;
+                    boolean noForecast = executable.forecast().size() == 0;
+                    Log.info("  S352: paddedExec=" + padded.executableSteps
+                            + " noHandle=" + noHandle + " forecast=" + forecast.size()
+                            + " exec=" + executable.executableSteps + " handle=" + handle
+                            + " noForecast=" + noForecast);
+                    Probe.check(padded.executableSteps == 0 && noHandle,
+                            "S352 a padded plan hands the executor no step", "");
+                    Probe.check(oneForecast,
+                            "S352 the forecast is data (turn + HP + label), not actions", "");
+                    Probe.check(handle,
+                            "S352 an executable step is reachable and the index past the prefix is not",
+                            "");
+                    Probe.check(noForecast, "S352 a decision-only plan has no forecast", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S352 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S353 P2: a diverged plan re-anchors on a later step whose pre-state matches",
+                new Runnable(){
+            @Override
+            public void run() {
+                // P2: the plan recorded the execution digest before every step. If the live board
+                // equals a later step's pre-state, the rest of the plan was searched from here;
+                // resume there instead of paying for a new search.
+                try {
+                    Gameplay.reset();
+                    Action a = Action.endTurn();
+                    Action b = Action.endTurn();
+                    Solver.Result r = Solver.resultForTest(Arrays.asList(a, b),
+                            new int[]{3, 3}, new int[]{80, 80}, "pre", "post");
+                    Gameplay.installPlanForTest(r, 0);
+                    boolean jumped = Gameplay.reanchorForTest("pre");
+                    int after = Gameplay.currentStep();
+                    boolean clean = !Gameplay.planDivergedForTest();
+                    Gameplay.reset();
+                    Gameplay.installPlanForTest(r, 0);
+                    boolean none = Gameplay.reanchorForTest("no-such-state");
+                    int stayed = Gameplay.currentStep();
+                    Log.info("  S353: jumped=" + jumped + " step=" + after + " clean=" + clean
+                            + " none=" + none + " stayed=" + stayed);
+                    Probe.check(jumped && after == 1 && clean,
+                            "S353 a matching later pre-state moves the cursor and clears the divergence", "");
+                    Probe.check(!none && stayed == 0,
+                            "S353 no match leaves the plan and cursor alone", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S353 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { Gameplay.reset(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
+        Probe.core("S354 P2: a live board that already equals a step's result resumes at the next step",
+                new Runnable(){
+            @Override
+            public void run() {
+                // A mod can resolve a planned step on its own; the live board then equals that
+                // step's POST digest, not the next step's pre. Resume at i+1, not at i.
+                try {
+                    Gameplay.reset();
+                    Action a = Action.endTurn();
+                    Action b = Action.endTurn();
+                    Solver.Result r = Solver.resultForTest(Arrays.asList(a, b),
+                            new int[]{3, 3}, new int[]{80, 80}, "pre", "post");
+                    Gameplay.installPlanForTest(r, 0);
+                    boolean jumped = Gameplay.reanchorForTest("post");
+                    int after = Gameplay.currentStep();
+                    Log.info("  S354: jumped=" + jumped + " step=" + after);
+                    Probe.check(jumped && after == 1,
+                            "S354 the result of step 0 is recognised and the cursor moves past it", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S354 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { Gameplay.reset(); } catch (Throwable ignored) { }
+                }
+            }
+        });
+
+        Probe.core("S355 A1: the venture advisor ranks a card reward and refuses curses",
+                new Runnable(){
+            @Override
+            public void run() {
+                // A1: the first venture decision. It is a small, explainable heuristic; A3 replaces
+                // the ranking with a sandbox deck benchmark, but the seam and the "never advise a
+                // curse" rule start here.
+                try {
+                    AbstractCard strike = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Strike_R");
+                    AbstractCard defend = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Defend_R");
+                    AbstractCard bludgeon = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Bludgeon");
+                    AbstractCard regret = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Regret");
+                    java.util.List<AbstractCard> deck = Arrays.asList(strike, strike, strike,
+                            strike, defend, defend, defend, defend, com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Bash"));
+                    spirepilot.venture.DeckSummary summary =
+                            spirepilot.venture.DeckSummary.of(deck);
+                    spirepilot.venture.VentureAdvisor.Decision pick =
+                            spirepilot.venture.VentureAdvisor.cardReward(
+                                    Arrays.asList(strike, defend, bludgeon), summary);
+                    spirepilot.venture.VentureAdvisor.Decision skip =
+                            spirepilot.venture.VentureAdvisor.cardReward(
+                                    Arrays.asList(regret), summary);
+                    Log.info("  S355: choice=" + (pick.choice == null ? "-" : pick.choice.cardID)
+                            + " conf=" + pick.confidence + " reason='" + pick.reason
+                            + "' skip=" + (skip.choice == null));
+                    Probe.check(pick.choice != null && "Bludgeon".equals(pick.choice.cardID),
+                            "S355 a rare attack outranks a common strike/defend", "");
+                    Probe.check(pick.confidence >= 50 && !pick.reason.isEmpty(),
+                            "S355 the advice carries a reason and a confidence", pick.reason);
+                    Probe.check(skip.choice == null,
+                            "S355 a curse is never recommended (skip instead)", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S355 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S356 A4: the map hint reads only the visible next nodes and the HP/gold economy",
+                new Runnable(){
+            @Override
+            public void run() {
+                // A4: rest when low, elite when high, shop when the purse can use it. Only the
+                // reachable next row is scored; no seed and no future room contents.
+                try {
+                    spirepilot.venture.VentureAdvisor.MapChoice rest =
+                            new spirepilot.venture.VentureAdvisor.MapChoice(4, 1, "休息");
+                    spirepilot.venture.VentureAdvisor.MapChoice elite =
+                            new spirepilot.venture.VentureAdvisor.MapChoice(4, 2, "精英");
+                    spirepilot.venture.VentureAdvisor.MapChoice shop =
+                            new spirepilot.venture.VentureAdvisor.MapChoice(4, 3, "商店");
+                    spirepilot.venture.VentureAdvisor.MapDecision low =
+                            spirepilot.venture.VentureAdvisor.mapChoice(
+                                    Arrays.asList(rest, elite, shop), 24, 80, 200);
+                    spirepilot.venture.VentureAdvisor.MapDecision strong =
+                            spirepilot.venture.VentureAdvisor.mapChoice(
+                                    Arrays.asList(rest, elite), 72, 80, 50);
+                    spirepilot.venture.VentureAdvisor.MapDecision purse =
+                            spirepilot.venture.VentureAdvisor.mapChoice(
+                                    Arrays.asList(shop, elite, rest), 48, 80, 200);
+                    Log.info("  S356: low=" + (low.choice == null ? "-" : low.choice.kind)
+                            + " strong=" + (strong.choice == null ? "-" : strong.choice.kind)
+                            + " purse=" + (purse.choice == null ? "-" : purse.choice.kind)
+                            + " label='" + (strong.choice == null ? "" : strong.choice.label()) + "'");
+                    Probe.check(low.choice != null && "休息".equals(low.choice.kind),
+                            "S356 at 30% HP the rest node wins", "");
+                    Probe.check(strong.choice != null && "精英".equals(strong.choice.kind)
+                                    && strong.choice.label().contains("层"),
+                            "S356 at 90% HP the elite wins and the label names the row", "");
+                    Probe.check(purse.choice != null && "商店".equals(purse.choice.kind),
+                            "S356 at 60% HP with 200 gold the shop wins", "");
+                    Probe.check(low.confidence >= 50 && !low.reason.isEmpty(),
+                            "S356 the map advice carries a reason and a confidence", low.reason);
+                } catch (Throwable t) {
+                    Probe.check(false, "S356 ran without throwing", String.valueOf(t));
                 }
             }
         });

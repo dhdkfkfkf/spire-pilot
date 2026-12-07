@@ -2702,6 +2702,8 @@ public final class Solver {
         try {
             world2.install();
             try {
+                // P0: the board the first step starts from, under the execution profile.
+                String preExec = Digest.ofCurrentForExecution();
                 for (int i = 0; i < list.size(); ++i) {
                     Action action = list.get(i);
                     // B85 (m23938 / m24017): the turn a step belongs to is the turn it was TAKEN in,
@@ -2745,11 +2747,14 @@ public final class Solver {
                     action.turnAfter = Solver.turnAfterOf(turnBefore);
                     world2.trimPresentation();
                     world2.readBack();
+                    String execPost = Digest.ofCurrentForExecution();
                     Step step = new Step(action, Digest.ofCurrent(),
                             spirepilot.mirror.RngStamp.of(),
                             spirepilot.mirror.PlayTrace.describe(traceMark),
                             turnBefore, Solver.hp(), Solver.block(), EnergyPanel.totalCount,
-                            Solver.monsterHps(), Solver.monsterMaxHps(), Solver.monsterNames());
+                            Solver.monsterHps(), Solver.monsterMaxHps(), Solver.monsterNames(),
+                            preExec, execPost);
+                    preExec = execPost;
                     step.looterStanding = Solver.looterStanding();
                     arrayList.add(step);
                 }
@@ -2837,6 +2842,7 @@ public final class Solver {
         try {
             world2.install();
             try {
+                String preExec = Digest.ofCurrentForExecution();
                 for (int i = 0; i < list.size(); ++i) {
                     Action action = list.get(i);
                     int turnBefore = GameActionManager.turn;
@@ -2849,11 +2855,14 @@ public final class Solver {
                     action.turnAfter = Solver.turnAfterOf(turnBefore);
                     world2.trimPresentation();
                     world2.readBack();
+                    String execPost = Digest.ofCurrentForExecution();
                     Step step = new Step(action, Digest.ofCurrent(),
                             spirepilot.mirror.RngStamp.of(),
                             spirepilot.mirror.PlayTrace.describe(traceMark),
                             turnBefore, Solver.hp(), Solver.block(), EnergyPanel.totalCount,
-                            Solver.monsterHps(), Solver.monsterMaxHps(), Solver.monsterNames());
+                            Solver.monsterHps(), Solver.monsterMaxHps(), Solver.monsterNames(),
+                            preExec, execPost);
+                    preExec = execPost;
                     step.looterStanding = Solver.looterStanding();
                     arrayList.add(step);
                 }
@@ -4254,8 +4263,83 @@ public final class Solver {
         }
     }
 
+    /**
+     * P1 (execution audit): the only handle the executor accepts. It cannot be built from a
+     * forecast step -- the constructor is private and {@link Result#executableStep(int)} refuses
+     * every index at or past {@link Result#executableSteps}. The forecast type below has no
+     * conversion to this one, so "display tail" cannot become "decision" by forgetting a flag.
+     */
+    public static final class ExecutableStep {
+        private final Step step;
+
+        private ExecutableStep(Step step) {
+            this.step = step;
+        }
+
+        public Step step() {
+            return step;
+        }
+
+        public Action action() {
+            return step == null ? null : step.action;
+        }
+    }
+
+    /**
+     * P1: the display-only continuation of a plan. Data, not actions -- there is no Action, no Step
+     * and no ExecutableStep accessor here, so it cannot be submitted.
+     */
+    public static final class Forecast {
+        public static final class Turn {
+            public final int turn;
+            public final int hpBefore;
+            public final int hpAfter;
+            public final String label;
+
+            Turn(int turn, int hpBefore, int hpAfter, String label) {
+                this.turn = turn;
+                this.hpBefore = hpBefore;
+                this.hpAfter = hpAfter;
+                this.label = label == null ? "" : label;
+            }
+        }
+
+        private final List<Turn> turns;
+
+        private Forecast(List<Step> plan, int from) {
+            java.util.ArrayList<Turn> list = new java.util.ArrayList<Turn>();
+            if (plan != null) {
+                for (int i = Math.max(0, from); i < plan.size(); i++) {
+                    Step s = plan.get(i);
+                    if (s == null) {
+                        continue;
+                    }
+                    int before = i > 0 && plan.get(i - 1) != null ? plan.get(i - 1).hp : s.hp;
+                    list.add(new Turn(s.turn, before, s.hp,
+                            s.action == null ? "" : s.action.label));
+                }
+            }
+            this.turns = list;
+        }
+
+        public int size() {
+            return turns.size();
+        }
+
+        public Turn get(int i) {
+            return i < 0 || i >= turns.size() ? null : turns.get(i);
+        }
+    }
+
     public static final class Result {
         public final List<Step> plan;
+        /**
+         * P1 (execution audit): the length of the EXECUTABLE prefix. Steps at or past this index
+         * are the display forecast ({@code Action.padding}); the executor refuses them and the UI
+         * draws a divider. Computed from the plan in the constructor, so a hand-built result and a
+         * replay-built one agree.
+         */
+        public final int executableSteps;
         public final boolean win;
         public final int hpLoss;
         public final int potionsUsed;
@@ -4415,6 +4499,7 @@ public final class Solver {
 
         Result(List<Step> list, boolean bl, int n, int n3, int n4, int n5, long l, String string, int n6, int n7, List<String> list2, boolean bl2, int n8, int n9, int n10, int n11, int saves, boolean bl3) {
             this.plan = list;
+            this.executableSteps = Solver.executablePrefix(list);
             this.win = bl;
             this.hpLoss = n;
             // B53: both call sites used to pass a literal 0 here, so every result claimed "no potion
@@ -4460,6 +4545,24 @@ public final class Solver {
             this.totalExpansions = n5;
             this.passNodes = n4;
             this.passExpansions = n5;
+        }
+
+        /**
+         * P1: the executor's only step accessor. Returns null at or past the executable prefix, so
+         * a forecast step is unreachable from the execution path.
+         */
+        public ExecutableStep executableStep(int at) {
+            if (at < 0 || at >= this.executableSteps || this.plan == null
+                    || at >= this.plan.size()) {
+                return null;
+            }
+            Step s = this.plan.get(at);
+            return s == null ? null : new ExecutableStep(s);
+        }
+
+        /** P1: the display-only continuation of this plan. */
+        public Forecast forecast() {
+            return new Forecast(this.plan, this.executableSteps);
         }
 
         public String summary() {
@@ -5346,6 +5449,16 @@ public final class Solver {
          */
         public final int turnBefore;
         public final int turnAfter;
+        /**
+         * P0 (execution audit): the EXECUTION-profile digest on both sides of the step. The search
+         * digest above is the cheap transposition key; this pair is what the executor verifies, with
+         * potion slots, relic counters and orb amounts folded in (R15 says relic counters count).
+         *
+         * <p>Null for hand-built test steps and for old cached results; the executor skips the check
+         * when it is null, which keeps gates and pre-P0 caches working.
+         */
+        public final String preExecDigest;
+        public final String execDigest;
 
         Step(Action action, String string, int n, int n2, int n3, int n4, int[] nArray, int[] nArray2, String[] stringArray) {
             this(action, string, "", "", n, n2, n3, n4, nArray, nArray2, stringArray);
@@ -5353,6 +5466,11 @@ public final class Solver {
 
         Step(Action action, String string, String rng, String plays, int n, int n2, int n3, int n4,
              int[] nArray, int[] nArray2, String[] stringArray) {
+            this(action, string, rng, plays, n, n2, n3, n4, nArray, nArray2, stringArray, null, null);
+        }
+
+        Step(Action action, String string, String rng, String plays, int n, int n2, int n3, int n4,
+             int[] nArray, int[] nArray2, String[] stringArray, String preExecDigest, String execDigest) {
             this.action = action;
             this.digest = string;
             this.rng = rng == null ? "" : rng;
@@ -5366,6 +5484,8 @@ public final class Solver {
             this.monsterHp = nArray;
             this.monsterMaxHp = nArray2;
             this.monsterNames = stringArray;
+            this.preExecDigest = preExecDigest;
+            this.execDigest = execDigest;
         }
 
         public String targetDelta() {
@@ -5425,11 +5545,31 @@ public final class Solver {
         return action;
     }
 
+    /** P1: the first padding step is the boundary between decisions and forecast. */
+    static int executablePrefix(List<Step> steps) {
+        if (steps == null) {
+            return 0;
+        }
+        for (int i = 0; i < steps.size(); i++) {
+            Step s = steps.get(i);
+            if (s != null && s.action != null && s.action.padding) {
+                return i;
+            }
+        }
+        return steps.size();
+    }
+
     public static Result resultForTest(List<Action> actions, int[] turns, int[] hp) {
+        return resultForTest(actions, turns, hp, null, null);
+    }
+
+    /** P0 gate (S350): a hand-built result whose steps carry explicit execution digests. */
+    public static Result resultForTest(List<Action> actions, int[] turns, int[] hp,
+                                       String preExec, String postExec) {
         ArrayList<Step> steps = new ArrayList<Step>();
         for (int i = 0; i < actions.size(); ++i) {
-            steps.add(new Step(actions.get(i), "test", turns[i], hp[i], 0, 3,
-                    new int[0], new int[0], new String[0]));
+            steps.add(new Step(actions.get(i), "test", "", "", turns[i], hp[i], 0, 3,
+                    new int[0], new int[0], new String[0], preExec, postExec));
         }
         return new Result(steps, false, 0, 0, 0, 0, 0L, "test", 0, 0,
                 new ArrayList<String>(), false, 0, 0, 0, 0, 0, false);
