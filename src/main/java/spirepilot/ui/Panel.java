@@ -32,6 +32,10 @@ import spirepilot.util.Log;
 public final class Panel {
 
     private static volatile int hover = -1;
+    /** Hover index of the out-of-combat preview buttons below the panel (-1 none). */
+    private static int previewHover = -1;
+    /** Last drawn venture band height, so the preview button sits BELOW it, not on top. */
+    private static float ventureBandHeight;
 
     /** True while the pointer is over the header's 导出报告 button (1.0.0 feedback request). */
     private static volatile boolean reportHover;
@@ -206,6 +210,7 @@ public final class Panel {
             if (!spirepilot.ui.Hud.isDemo() && !spirepilot.ui.PhaseGate.fighting()) {
                 hover = -1;
                 reportHover = false;
+                outsideTick();
                 return;
             }
             float scale = Settings.scale;
@@ -494,8 +499,122 @@ public final class Panel {
      * card-reward and map hints need their own surface. Read-only text: no buttons, no cursor, no
      * plan state.
      */
+    /** Rect of the single 「求解预览」 button, below the (hidden on the map) combat panel. */
+    static float[] previewRect(float scale) {
+        float w = 158.0f * scale;
+        float h = 28.0f * scale;
+        float band = Math.max(PanelLayout.headerHeight(scale), ventureBandHeight);
+        // y is the BOTTOM of the button: subtract the button height too, or its top edge overlaps
+        // the last band line (user screenshot).
+        return new float[]{PanelLayout.x0(Settings.WIDTH, scale),
+                PanelLayout.y0(Settings.HEIGHT, scale) - band - 10.0f * scale - h, w, h};
+    }
+
+    /** Per-frame input outside combat: ticks the preview job and owns its single button. */
+    private static void outsideTick() {
+        try {
+            if (!spirepilot.ui.Hud.visible()) {
+                spirepilot.venture.PreviewSession.dispose();
+                previewHover = -1;
+                return;
+            }
+            spirepilot.venture.PreviewSession.tick();
+            previewHover = -1;
+            if (!spirepilot.venture.PreviewSession.available()) {
+                return;
+            }
+            if (insideRect(previewRect(Settings.scale))) {
+                previewHover = 0;
+                if (InputHelper.justClickedLeft) {
+                    InputHelper.justClickedLeft = false;
+                    spirepilot.venture.PreviewSession.toggle();
+                }
+            }
+        } catch (Throwable t) {
+            if (failures++ == 0) {
+                Log.error("preview button update failed", t);
+            }
+        }
+    }
+
+    /** 「求解预览」 + comparison/recommendation lines, drawn on the map. */
+    public static void renderPreview(SpriteBatch sb) {
+        if (!spirepilot.ui.Hud.visible() || !spirepilot.venture.PreviewSession.available()) {
+            return;
+        }
+        try {
+            float scale = Settings.scale;
+            boolean wasDrawing = sb.isDrawing();
+            Color oldBatch = new Color(sb.getColor());
+            BitmapFont font = FontHelper.topPanelInfoFont != null ? FontHelper.topPanelInfoFont
+                    : FontHelper.buttonLabelFont;
+            if (font == null) {
+                return;
+            }
+            Color oldFont = font.getColor() == null ? null : new Color(font.getColor());
+            if (!wasDrawing) {
+                sb.begin();
+            }
+            try {
+                float[] r = previewRect(scale);
+                fill(sb, r[0], r[1], r[2], r[3],
+                        previewHover == 0 ? 0.16f : 0.07f, 0.12f, 0.18f, 0.94f);
+                stroke(sb, r[0], r[1], r[2], r[3], 0.376f, 0.573f, 0.800f, 0.85f);
+                sb.setColor(Color.WHITE);
+                textFit(sb, font, spirepilot.venture.PreviewSession.label(),
+                        r[0] + 8.0f * scale,
+                        lineTop(r[1], r[3], 0.80f, scale), 0.80f, r[2] - 16.0f * scale,
+                        0.918f, 0.949f, 0.988f, 1.0f);
+                // 2.0.1 (user): the recommendation sits in the RIGHT-HALF lower area, pure white,
+                // with NO background panel. The legend owns the upper-right; this stays below it.
+                float msgTier = 0.95f;
+                float cmpTier = 0.88f;
+                String msg = spirepilot.venture.PreviewSession.message();
+                String comparison = spirepilot.venture.PreviewSession.resultsText();
+                float wideLeft = Settings.WIDTH * 0.55f;
+                float wideW = Settings.WIDTH - wideLeft - 30.0f * scale;
+                java.util.List<String> msgLines = msg == null || msg.isEmpty()
+                        ? java.util.Collections.<String>emptyList()
+                        : wrapText(font, msg, msgTier, wideW, 5);
+                java.util.List<String> cmpLines = comparison == null || comparison.isEmpty()
+                        ? java.util.Collections.<String>emptyList()
+                        : wrapText(font, comparison, cmpTier, wideW, 2);
+                if (!msgLines.isEmpty() || !cmpLines.isEmpty()) {
+                    float msgBox = PanelLayout.LINE_H * msgTier * scale;
+                    float cmpBox = PanelLayout.LINE_H * cmpTier * scale;
+                    float gap = cmpLines.isEmpty() ? 0.0f : 4.0f * scale;
+                    float h = msgLines.size() * msgBox + gap + cmpLines.size() * cmpBox;
+                    float bottom = 70.0f * scale;
+                    float y = bottom + h;
+                    for (String line : msgLines) {
+                        text(sb, font, line, wideLeft, y, msgTier, 1.0f, 1.0f, 1.0f, 1.0f);
+                        y -= msgBox;
+                    }
+                    y -= gap;
+                    for (String line : cmpLines) {
+                        text(sb, font, line, wideLeft, y, cmpTier, 1.0f, 1.0f, 1.0f, 1.0f);
+                        y -= cmpBox;
+                    }
+                }
+            } finally {
+                if (oldFont != null) {
+                    font.setColor(oldFont);
+                }
+                sb.setColor(oldBatch);
+                if (!wasDrawing) {
+                    sb.end();
+                }
+            }
+        } catch (Throwable t) {
+            if (failures++ == 0) {
+                Log.error("preview button render failed", t);
+            }
+        }
+    }
+
     public static void renderVenture(SpriteBatch sb, String hint) {
         if (hint == null || hint.isEmpty()) {
+            ventureBandHeight = 0f;
             return;
         }
         try {
@@ -523,7 +642,7 @@ public final class Panel {
                 float maxW = w - 2.0f * pad;
                 String wrapKey = hint + "|" + Math.round(maxW);
                 if (!wrapKey.equals(ventureWrapKey)) {
-                    ventureWrapLines = wrapText(font, hint, tier, maxW, 6);
+                    ventureWrapLines = wrapText(font, hint, tier, maxW, 12);
                     ventureWrapKey = wrapKey;
                 }
                 java.util.List<String> lines = ventureWrapLines;
@@ -531,6 +650,7 @@ public final class Panel {
                 float vpad = 4.0f * scale;
                 float h = Math.max(PanelLayout.headerHeight(scale),
                         lines.size() * lineBox + 2.0f * vpad);
+                ventureBandHeight = h;
                 fill(sb, x, top - h, w, h, 0.067f, 0.094f, 0.137f, 0.94f);
                 stroke(sb, x, top - h, w, h, 0.376f, 0.573f, 0.800f, 0.48f);
                 sb.setColor(Color.WHITE);
@@ -1894,6 +2014,11 @@ public final class Panel {
      * <p>This overlay renders after the game, so it can cover the game's own cursor. The ring makes
      * the pointer visible over the panel without pretending a post-render hook can draw behind the UI.
      */
+    /** Public wrapper: the out-of-combat band/button also render over the game cursor. */
+    public static void renderCursorRing(SpriteBatch sb) {
+        drawCursorRing(sb, sb.isDrawing());
+    }
+
     private static void drawCursorRing(SpriteBatch sb, boolean wasDrawing) {
         if (ImageMaster.WHITE_SQUARE_IMG == null) {
             return;

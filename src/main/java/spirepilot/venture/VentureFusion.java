@@ -54,9 +54,16 @@ public final class VentureFusion {
         if (strong && visible.verdict != VentureAdvisor.Verdict.WARN) {
             AbstractCard picked = find(options, evaluation.preferred);
             if (picked != null) {
-                String why = "实测更优：" + evaluation.reason;
+                // The fused card name must lead the reason: the old text said "拿 实测更优：..."
+                // without ever naming the card (user screenshot).
+                String why = "\n● 实测：拿 " + picked.name + (picked.upgraded ? "+" : "")
+                        + "（" + evaluation.reason + "）";
                 if (visible.choice != null && !picked.cardID.equals(visible.choice.cardID)) {
-                    why += "；与经验判断不同，按实测";
+                    why += "\n● 经验：拿 " + visible.choice.name
+                            + "（" + visible.reason + "）";
+                } else if (visible.reason != null && !visible.reason.isEmpty()) {
+                    why += "\n● 经验：" + (visible.choice == null ? "无法区分（" : "拿 "
+                            + visible.choice.name + "（") + visible.reason + "）";
                 }
                 return card(visible, picked, VentureAdvisor.Verdict.PREFER, why,
                         Math.max(visible.confidence, evaluation.confidence),
@@ -74,9 +81,11 @@ public final class VentureFusion {
         if (external && visible.verdict != VentureAdvisor.Verdict.WARN) {
             AbstractCard picked = find(options, evaluation.preferred);
             if (picked != null) {
-                String why = "玩家数据更推荐：" + evaluation.reason;
+                String why = "\n● 玩家：拿 " + picked.name + (picked.upgraded ? "+" : "")
+                        + "（玩家数据更推荐：" + evaluation.reason + "）";
                 if (visible.choice != null && !picked.cardID.equals(visible.choice.cardID)) {
-                    why += "；经验判断更偏 " + visible.choice.name;
+                    why += "\n● 经验：拿 " + visible.choice.name
+                            + "（" + visible.reason + "）";
                 }
                 return card(visible, picked, VentureAdvisor.Verdict.PREFER, why,
                         Math.max(visible.confidence, evaluation.confidence),
@@ -89,13 +98,16 @@ public final class VentureFusion {
                 return visible;
             }
             return card(visible, picked, VentureAdvisor.Verdict.PREFER,
-                    visible.reason + "；预读补充：" + evaluation.reason,
+                    "\n● 经验：无法区分（" + visible.reason + "）"
+                            + "\n● 预读：拿 " + picked.name + (picked.upgraded ? "+" : "")
+                            + "（" + evaluation.reason + "）",
                     Math.max(visible.confidence, evaluation.confidence),
                     VentureAdvisor.InfoSet.VISIBLE_ORACLE, evaluation.tier);
         }
         if (visible.choice != null && evaluation.preferred.equals(visible.choice.cardID)) {
             return card(visible, visible.choice, visible.verdict,
-                    visible.reason + "；预读确认：" + evaluation.reason,
+                    "\n● 经验：拿 " + visible.choice.name + "（" + visible.reason + "）"
+                            + "\n● 预读：确认（" + evaluation.reason + "）",
                     Math.max(visible.confidence, evaluation.confidence),
                     VentureAdvisor.InfoSet.VISIBLE_ORACLE,
                     maxTier(visible.tier, evaluation.tier));

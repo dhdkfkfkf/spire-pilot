@@ -9069,8 +9069,9 @@ public final class Probe {
                     String weakHp = Gameplay.briefHpText();
                     int weakLoss = Gameplay.briefHpLoss();
                     Log.info("  S343 survival: [" + weakHp + "] loss=" + weakLoss);
-                    Probe.check(weakHp.indexOf("→ 60") >= 0 && weakHp.indexOf("→ 3") < 0,
-                            "S343 a survival line shows THIS turn's end, not the terminal HP",
+                    Probe.check(weakHp.indexOf("→ 60") >= 0 && weakHp.indexOf("→ 3") < 0
+                                    && weakHp.indexOf("过渡") >= 0,
+                            "S343 a survival line shows THIS turn's end and says 过渡",
                             weakHp);
                     Probe.check(weakLoss == 20,
                             "S343 the survival line's number is the current turn",
@@ -9091,8 +9092,9 @@ public final class Probe {
                     String winHp = Gameplay.briefHpText();
                     int winLoss = Gameplay.briefHpLoss();
                     Log.info("  S343 win: [" + winHp + "] loss=" + winLoss);
-                    Probe.check(winHp.indexOf("→") >= 0 && winHp.indexOf("44") >= 0,
-                            "S343 a winning line still shows HP now -> end", winHp);
+                    Probe.check(winHp.indexOf("→") >= 0 && winHp.indexOf("44") >= 0
+                                    && winHp.indexOf("可赢") >= 0,
+                            "S343 a winning line shows HP now -> end and says 可赢", winHp);
                     Probe.check(winLoss >= 0, "S343 a winning line keeps its loss", String.valueOf(winLoss));
                 } catch (Throwable t) {
                     Probe.check(false, "S343 ran without throwing", String.valueOf(t));
@@ -10660,6 +10662,155 @@ public final class Probe {
                     Probe.check(false, "S373 ran without throwing", String.valueOf(t));
                 } finally {
                     AbstractDungeon.monsterList = saved;
+                }
+            }
+        });
+
+        Probe.core("S374 2.0.1: the preview sandbox is idle at the menu and cleanup is idempotent",
+                new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    spirepilot.venture.PreviewSession.dispose();
+                    boolean idle = spirepilot.venture.PreviewSession.state()
+                            == spirepilot.venture.PreviewSession.State.IDLE;
+                    boolean unavailable = !spirepilot.venture.PreviewSession.available();
+                    spirepilot.venture.PreviewSession.toggle();
+                    boolean stillIdle = spirepilot.venture.PreviewSession.state()
+                            == spirepilot.venture.PreviewSession.State.IDLE;
+                    spirepilot.venture.PreviewSession.dispose();
+                    spirepilot.venture.PreviewSession.dispose();
+                    Log.info("  S374: idle=" + idle + " unavailable=" + unavailable
+                            + " toggleAtMenu=" + stillIdle);
+                    Probe.check(idle && unavailable && stillIdle,
+                            "S374 the preview stays idle when there is no map fight", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S374 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S375 2.0.1: the preview world captures a real encounter and restores live",
+                new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    com.megacrit.cardcrawl.characters.AbstractPlayer before =
+                            AbstractDungeon.player;
+                    spirepilot.mirror.World live = spirepilot.mirror.World.captureLive();
+                    spirepilot.mirror.World preview;
+                    try {
+                        live.install();
+                        spirepilot.scenario.Synthetic.Spec spec =
+                                new spirepilot.scenario.Synthetic.Spec();
+                        spec.seed = 1L;
+                        spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R",
+                                "Defend_R", "Bash"};
+                        spec.maxHealth = 80;
+                        spec.startHealth = 60;
+                        spec.encounterKey = "Jaw Worm";
+                        spec.allowLivePreview = true;
+                        spirepilot.scenario.Synthetic.build(spec,
+                                new spirepilot.scenario.Synthetic.SyntheticStep());
+                        Log.info("  S375 build hp=" + AbstractDungeon.player.currentHealth
+                                + " monsters=" + (AbstractDungeon.getMonsters() == null ? -1
+                                : AbstractDungeon.getMonsters().monsters.size())
+                                + " deck=" + AbstractDungeon.player.masterDeck.size());
+                        preview = spirepilot.mirror.World.captureLive();
+                    } finally {
+                        live.uninstall();
+                    }
+                    boolean restored = AbstractDungeon.player == before;
+                    spirepilot.search.QuickSession job =
+                            new spirepilot.search.QuickSession(preview, 1500L, false);
+                    int guard = 0;
+                    while (!job.advance(50L) && guard++ < 200) {
+                        // sliced on purpose
+                    }
+                    spirepilot.search.Solver.Result r = job.result();
+                    int turns = r == null ? 0 : r.predictedTurns;
+                    if (r != null && r.plan != null) {
+                        for (spirepilot.search.Solver.Step step : r.plan) {
+                            if (step != null) {
+                                turns = Math.max(turns, step.turn);
+                            }
+                        }
+                    }
+                    Log.info("  S375: restored=" + restored
+                            + " result=" + (r == null ? "-" : r.predictedTurns + "t/"
+                                    + r.millis + "ms/" + r.win
+                                    + " reason=" + r.reason
+                                    + " steps=" + (r.plan == null ? -1 : r.plan.size())
+                                    + " turns=" + turns
+                                    + " nodes=" + r.nodes));
+                    Probe.check(restored,
+                            "S375 the live statics are restored after the preview capture", "");
+                    Probe.check(r != null && (turns > 0
+                                    || (r.plan != null && !r.plan.isEmpty())),
+                            "S375 a preview world reaches a real solver result", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S375 ran without throwing", String.valueOf(t));
+                } finally {
+                    spirepilot.mirror.World.forceRestore();
+                }
+            }
+        });
+
+        Probe.core("S376 2.0.1: the event preview reproduces the entry roll and restores every pool",
+                new Runnable(){
+            @Override
+            public void run() {
+                // 2.0.1 (user: "事件根本不准"): EventRoom.onPlayerEntry rolls the event on entry with
+                // new Random(Settings.seed, eventRng.counter). The preview mirrors that roll. The old
+                // code rolled on the live pool, so it both answered wrong and deleted the event.
+                try {
+                    int listSize = AbstractDungeon.eventList == null ? -1
+                            : AbstractDungeon.eventList.size();
+                    int counter = AbstractDungeon.eventRng == null ? -1
+                            : AbstractDungeon.eventRng.counter;
+                    String noNode = spirepilot.venture.RunPeek.eventTextForNode(null);
+                    com.megacrit.cardcrawl.map.MapRoomNode empty =
+                            new com.megacrit.cardcrawl.map.MapRoomNode(0, 0);
+                    String noRoom = spirepilot.venture.RunPeek.eventTextForNode(empty);
+                    com.megacrit.cardcrawl.map.MapRoomNode evNode =
+                            new com.megacrit.cardcrawl.map.MapRoomNode(0, 0);
+                    evNode.room = new com.megacrit.cardcrawl.rooms.EventRoom();
+                    String evRoom = spirepilot.venture.RunPeek.eventTextForNode(evNode);
+                    String kindless = spirepilot.venture.RunPeek.forNodeKind("事件");
+                    String opt = spirepilot.venture.RunPeek.cleanOptionText(
+                            "[收集金币] #g获得 #g75 #g金币。 #r失去 #r11 #r生命。");
+                    String mid = spirepilot.venture.RunPeek.bracketedLabel(" #g金币。 #r失去 #r");
+                    String label = spirepilot.venture.RunPeek.bracketedLabel(
+                            "[放手吧] #r失去 #r");
+                    int listAfter = AbstractDungeon.eventList == null ? -1
+                            : AbstractDungeon.eventList.size();
+                    int counterAfter = AbstractDungeon.eventRng == null ? -1
+                            : AbstractDungeon.eventRng.counter;
+                    Log.info("  S376: noNode='" + noNode + "' noRoom='" + noRoom
+                            + "' evRoom='" + evRoom
+                            + "' kindless='" + kindless + "' opt='" + opt
+                            + "' mid='" + mid + "' label='" + label
+                            + "' pool=" + listSize + "->" + listAfter
+                            + " rng=" + counter + "->" + counterAfter);
+                    Probe.check(noNode.isEmpty() && noRoom.isEmpty(),
+                            "S376 a node without an event previews nothing", "");
+                    Probe.check(evRoom.isEmpty() || evRoom.startsWith("事件：")
+                                    || evRoom.startsWith("?→"),
+                            "S376 a mystery node preview is an event or a real room type", evRoom);
+                    Probe.check(kindless.isEmpty(),
+                            "S376 no node means no event guess", kindless);
+                    Probe.check("收集金币 获得 75 金币。 失去 11 生命。".equals(opt),
+                            "S376 a built option keeps the effect text and numbers", opt);
+                    Probe.check(mid.isEmpty(),
+                            "S376 a continuation fragment is not mistaken for an option", mid);
+                    Probe.check("放手吧".equals(label),
+                            "S376 a bracketed option yields its label", label);
+                    Probe.check(listSize == listAfter && counter == counterAfter,
+                            "S376 the preview does not touch the event pool or eventRng",
+                            "pool=" + listSize + "->" + listAfter
+                                    + " rng=" + counter + "->" + counterAfter);
+                } catch (Throwable t) {
+                    Probe.check(false, "S376 ran without throwing", String.valueOf(t));
                 }
             }
         });

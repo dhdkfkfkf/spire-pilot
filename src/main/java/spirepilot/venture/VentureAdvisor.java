@@ -316,6 +316,11 @@ public final class VentureAdvisor {
         return sb.toString();
     }
 
+    /** Public seam for path previews (same weights the one-row map advice uses). */
+    public static double mapNodeScore(String kind, double hpPct, int gold) {
+        return nodeScore(kind, hpPct, gold);
+    }
+
     static double nodeScore(String kind, double hpPct, int gold) {
         if ("休息".equals(kind)) {
             return hpPct < 0.55 ? 3.0 : hpPct < 0.75 ? 1.5 : 0.5;

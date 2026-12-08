@@ -26,6 +26,14 @@ public final class CompositeOracle implements VentureOracle {
     public Evaluation evaluate(String kind, List<String> options, String state) {
         Evaluation first = primary.evaluate(kind, options, state);
         if (first != null && first.available) {
+            // Even when our own table decides, keep the player-pick signal visible instead of
+            // discarding it: the user asked for both to be used, not just the tie-break path.
+            Evaluation extra = fallback.evaluate(kind, options, state);
+            if (extra != null && extra.available) {
+                return Evaluation.prefer(first.preferred,
+                        Math.max(first.confidence, extra.confidence),
+                        first.reason + "\n● 玩家：" + extra.reason, first.tier);
+            }
             return first;
         }
         Evaluation second = fallback.evaluate(kind, options, state);

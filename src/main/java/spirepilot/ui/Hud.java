@@ -310,6 +310,11 @@ public final class Hud implements PostRenderSubscriber {
                         // player to translate "第 N 层 第 M 列" into a spot on the map.
                         spirepilot.ui.Panel.renderMapMarker(sb,
                                 spirepilot.Gameplay.ventureMapMarker());
+                        // 2.0.1: read-only preview sandbox button, below the panel on the map.
+                        spirepilot.ui.Panel.renderPreview(sb);
+                        // The band/button render after the game and cover its cursor; draw the ring
+                        // last, exactly as the combat panel does.
+                        spirepilot.ui.Panel.renderCursorRing(sb);
                     }
                 } catch (Throwable ignored) {
                     // a failed hint must never take the frame down

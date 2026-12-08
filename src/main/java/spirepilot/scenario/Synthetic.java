@@ -67,9 +67,19 @@ public final class Synthetic {
                 "Defend_R", "Defend_R", "Defend_R", "Defend_R", "Bash",
         };
         public String[] monsters = {"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+        /** Parallel to {@link #deck}; true means build that copy upgraded. */
+        public boolean[] upgraded;
         public String[] relics = {"Burning Blood"};
         public int maxHealth = 80;
+        /** Current HP for the preview; <=0 means full health. */
+        public int startHealth = -1;
         public int ascension = 0;
+        /**
+         * 2.0.1: the read-only preview sandbox builds a synthetic fight while the player is on the
+         * map, then captures it into a World and restores live immediately. Only that narrow path
+         * sets this; a normal gate/live call still refuses to clobber a run.
+         */
+        public boolean allowLivePreview;
         /** Fully-qualified AbstractPlayer subclass; null means the Ironclad. */
         public String playerClass;
 
@@ -104,7 +114,8 @@ public final class Synthetic {
         // harmless "not in a run" must not turn into a NoSuchFieldError at class-load time.
         String mode = com.megacrit.cardcrawl.core.CardCrawlGame.mode == null
                 ? "null" : com.megacrit.cardcrawl.core.CardCrawlGame.mode.name();
-        if (mode.equals("GAMEPLAY") || mode.equals("DUNGEON_TRANSITION")) {
+        if (!spec.allowLivePreview
+                && (mode.equals("GAMEPLAY") || mode.equals("DUNGEON_TRANSITION"))) {
             throw new IllegalStateException("refusing to build a synthetic combat while a run is live");
         }
 
@@ -132,7 +143,8 @@ public final class Synthetic {
                 : newPlayer(spec.playerClass, "Solver", spec.playerClassEnum);
         AbstractDungeon.player = player;
         player.maxHealth = spec.maxHealth;
-        player.currentHealth = spec.maxHealth;
+        player.currentHealth = spec.startHealth > 0
+                ? Math.min(spec.startHealth, spec.maxHealth) : spec.maxHealth;
         player.masterHandSize = 5;
         player.gameHandSize = 5;
 
@@ -144,6 +156,9 @@ public final class Synthetic {
         // coverage sweep found all three, which is exactly what it is for.
         step.note("run-level statics", null);
         installRunShell(spec);
+        // The dungeon constructor can heal/reset the player; the spec's current HP wins afterwards.
+        player.currentHealth = spec.startHealth > 0
+                ? Math.min(spec.startHealth, spec.maxHealth) : spec.maxHealth;
 
         step.note("starting relics", null);
         if (!spec.keepStartingRelics) {
@@ -178,12 +193,18 @@ public final class Synthetic {
 
         step.note("master deck", null);
         player.masterDeck.clear();
-        for (String id : spec.deck) {
+        for (int i = 0; i < spec.deck.length; ++i) {
+            String id = spec.deck[i];
             AbstractCard c = CardLibrary.getCard(id);
             if (c == null) {
                 throw new IllegalStateException("unknown card id " + id);
             }
-            player.masterDeck.addToTop(c.makeCopy());
+            AbstractCard copy = c.makeCopy();
+            if (spec.upgraded != null && i < spec.upgraded.length && spec.upgraded[i]
+                    && copy.canUpgrade()) {
+                copy.upgrade();
+            }
+            player.masterDeck.addToTop(copy);
         }
 
         step.note("room", null);

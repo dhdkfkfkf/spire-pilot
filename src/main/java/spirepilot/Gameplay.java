@@ -248,6 +248,9 @@ public final class Gameplay {
     private static String ventureMapText = "";
     /** The node the map advice chose; the Hud draws a marker around it instead of a row/column. */
     private static com.megacrit.cardcrawl.map.MapRoomNode ventureMapNode;
+    /** The reachable nodes the last map hint scored; preview buttons read the combat kinds here. */
+    private static java.util.List<spirepilot.venture.VentureAdvisor.MapChoice> ventureMapChoices =
+            java.util.Collections.emptyList();
     /**
      * Per room-kind fight cost observed THIS run: [sum, count] of predicted turns and solver ms.
      * The map cannot see the next encounter, so these same-kind averages are the honest estimate;
@@ -1160,6 +1163,9 @@ public final class Gameplay {
     public static String briefHpText() {
         int hpNow = currentHealthOrMinusOne();
         if (plan != null) {
+            // 2.0.1 (user): the HP figure must say WHAT KIND of line it is. A win line is 可赢;
+            // a rolling/partial line is 过渡 (the board will be re-solved); an escape is 撤离.
+            String tag = plan.win ? "可赢" : (plan.escaped ? "撤离" : "过渡");
             if (!plan.win && !plan.escaped) {
                 // Player report 2026-12-06: the collapsed 极简 tab is a numeric readout, so the
                 // survival line must keep the original shape ("HP 71 → 62"), not turn into prose.
@@ -1168,22 +1174,26 @@ public final class Gameplay {
                 // is re-solved.
                 int end = currentTurnEndHp();
                 if (hpNow < 0) {
-                    return end < 0 ? "" : "HP " + end;
+                    return end < 0 ? "" : "HP " + end + "（过渡）";
                 }
                 if (end < 0) {
+                    // The route is finished: there is no next turn to predict, so the tag would be
+                    // stale. Keep the plain numeric readout (S343).
                     return "HP " + hpNow;
                 }
-                return hpNow == end ? "HP " + hpNow + "（无伤）" : "HP " + hpNow + " → " + end;
+                return hpNow == end ? "HP " + hpNow + "（无伤，过渡）"
+                        : "HP " + hpNow + " → " + end + "（过渡）";
             }
             // The plan's own last number, not "live HP minus the plan's loss": the two agree on a
             // board that has not drifted, and using the plan's end keeps the line honest if the
             // player already paid part of the cost by hand (a self-damage card executed mid-plan).
             int end = planEndHp();
             if (hpNow >= 0 && end >= 0) {
-                return hpNow == end ? "HP " + hpNow + "（无伤）" : "HP " + hpNow + " → " + end;
+                return hpNow == end ? "HP " + hpNow + "（无伤，" + tag + "）"
+                        : "HP " + hpNow + " → " + end + "（" + tag + "）";
             }
             int loss = Math.max(0, plan.hpLoss);
-            return loss > 0 ? "掉血 " + loss : "无伤";
+            return (loss > 0 ? "掉血 " + loss : "无伤") + "（" + tag + "）";
         }
         if (previewActive() && previewHpLoss >= 0) {
             if (previewHpLoss == 0) {
@@ -2126,6 +2136,8 @@ public final class Gameplay {
             if (active != inCombat) {
                 inCombat = active;
                 if (active) {
+                    // A preview belongs to the map; entering a fight drops its world and cache.
+                    spirepilot.venture.PreviewSession.dispose();
                     // B219 (upstream 1.0.19): remember the boss group of this fight, so the A20
                     // act-3 double boss ends at the first kill instead of simulating the second.
                     spirepilot.search.BossSplit.noteFightStart();
@@ -2569,6 +2581,7 @@ public final class Gameplay {
         // A new run/gate has its own room-cost history; stale averages must not leak into it.
         MAP_TURNS.clear();
         MAP_MS.clear();
+        spirepilot.venture.PreviewSession.dispose();
         // A running search belongs to the fight being forgotten. Cancelling it here keeps a late
         // finishQuick() from adopting a plan for a board that is gone: a gate that reset right
         // before its own solve read the old search's "计算没有结果" instead of starting clean, which
@@ -3137,49 +3150,49 @@ public final class Gameplay {
             return "";
         }
         if (d == null) {
-            return "；自动：未触发（没有建议）";
+            return "\n● 自动：未触发（没有建议）";
         }
         if (d.verdict != spirepilot.venture.VentureAdvisor.Verdict.PREFER || d.isSkip()
                 || d.choice == null) {
-            return "；自动：未触发（建议还不够明确）";
+            return "\n● 自动：未触发（建议还不够明确）";
         }
         if (d.tier != spirepilot.venture.VentureAdvisor.Tier.L1B
                 && d.tier != spirepilot.venture.VentureAdvisor.Tier.L2) {
             String word = d.reason != null && d.reason.contains("玩家选取率")
                     ? "玩家数据" : Gameplay.tierWords(d.tier);
-            return "；自动：未触发（目前只有" + word + "，暂不代拿）";
+            return "\n● 自动：未触发（目前只有" + word + "，暂不代拿）";
         }
         if (d.infoSet != spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE_ORACLE) {
-            return "；自动：未触发（没有实测参考）";
+            return "\n● 自动：未触发（没有实测参考）";
         }
         if (d.confidence < spirepilot.venture.VentureAuto.MIN_CONFIDENCE) {
-            return "；自动：未触发（把握不够）";
+            return "\n● 自动：未触发（把握不够）";
         }
         spirepilot.venture.bench.BenchmarkTable.Entry e =
                 spirepilot.venture.TableOracle.forPlayer().table().get(
                         d.choice.cardID, AbstractDungeon.actNum,
                         AbstractDungeon.ascensionLevel);
         if (e == null) {
-            return "；自动：未触发（这一层还没有实测数据）";
+            return "\n● 自动：未触发（这一层还没有实测数据）";
         }
         if (e.fights < spirepilot.venture.VentureAuto.MIN_FIGHTS) {
-            return "；自动：未触发（实测场次还不够）";
+            return "\n● 自动：未触发（实测场次还不够）";
         }
         if (e.hpDelta + e.hpCi < 0) {
-            return "；自动：将拿这张（实测更省血）";
+            return "\n● 自动：将拿这张（实测更省血）";
         }
         double score = e.preferenceScore();
         if (score < spirepilot.venture.VentureAuto.MIN_SCORE) {
-            return "；自动：未触发（实测优势不够明显）";
+            return "\n● 自动：未触发（实测优势不够明显）";
         }
         double runnerUp = Gameplay.runnerUpScore(
                 AbstractDungeon.cardRewardScreen == null
                         ? null : AbstractDungeon.cardRewardScreen.rewardGroup,
                 d.choice.cardID);
         if (score - runnerUp < spirepilot.venture.VentureAuto.MIN_MARGIN) {
-            return "；自动：未触发（和第二张拉不开差距）";
+            return "\n● 自动：未触发（和第二张拉不开差距）";
         }
-        return "；自动：将拿这张（实测更优）";
+        return "\n● 自动：将拿这张（实测更优）";
     }
 
     private static String cardRewardHint() {
@@ -3225,11 +3238,14 @@ public final class Gameplay {
                 decision == null || decision.choice == null ? null : decision.choice.cardID,
                 AbstractDungeon.actNum, AbstractDungeon.ascensionLevel);
         String suffix = decision != null && decision.reason != null
-                && decision.reason.contains("玩家选取率")
+                && decision.reason.contains("● ")
+                        ? ""
+                        : (decision != null && decision.reason != null
+                        && decision.reason.contains("玩家选取率")
                         ? "；含玩家选取率"
                         : (decision != null
                         && decision.infoSet == spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE_ORACLE
-                        ? "；有实测参考" : "；仅经验判断");
+                        ? "；有实测参考" : "；仅经验判断"));
         if (decision == null || decision.verdict == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE) {
             ventureHintText = "";
         } else if (decision.verdict
@@ -3242,13 +3258,22 @@ public final class Gameplay {
         } else if (decision.isSkip()) {
             ventureHintText = "副驾驶建议：跳过（" + decision.reason + suffix + "）";
         } else {
-            ventureHintText = "副驾驶建议：拿 " + decision.reason + suffix;
+            if (decision.reason != null && decision.reason.contains("\n● ")) {
+                // Each source names its own card; do not put a single "拿 X" in the headline.
+                ventureHintText = "副驾驶建议：以下依据，请选择" + decision.reason + suffix;
+            } else if (decision.choice != null) {
+                ventureHintText = "副驾驶建议：拿 " + decision.choice.name
+                        + (decision.choice.upgraded ? "+" : "") + "\n● 经验："
+                        + decision.reason + suffix;
+            } else {
+                ventureHintText = "副驾驶建议：拿 " + decision.reason + suffix;
+            }
         }
         // 2.0.1 (user): "开了自动取牌也不生效" -- say WHY it did not fire, in the same band.
         ventureHintText += Gameplay.autoPickStatus(decision);
         String boss = spirepilot.venture.RunPeek.bossText();
         if (!boss.isEmpty()) {
-            ventureHintText += "；" + boss;
+            ventureHintText += "\n● " + boss;
         }
         return ventureHintText;
     }
@@ -3258,7 +3283,7 @@ public final class Gameplay {
      * no future room contents, no save-scum. Read-only -- the player still clicks the node.
      */
     private static String mapHint() {
-        if (AbstractDungeon.currMapNode == null || AbstractDungeon.map == null) {
+        if (AbstractDungeon.map == null) {
             return "";
         }
         int hp = AbstractDungeon.player.currentHealth;
@@ -3269,44 +3294,38 @@ public final class Gameplay {
         }
         java.util.ArrayList<spirepilot.venture.VentureAdvisor.MapChoice> choices =
                 new java.util.ArrayList<spirepilot.venture.VentureAdvisor.MapChoice>();
-        for (com.megacrit.cardcrawl.map.MapEdge edge : AbstractDungeon.currMapNode.getEdges()) {
-            if (edge == null || edge.dstY < 0 || edge.dstY >= AbstractDungeon.map.size()) {
-                continue;
-            }
-            java.util.ArrayList<com.megacrit.cardcrawl.map.MapRoomNode> row =
-                    AbstractDungeon.map.get(edge.dstY);
-            if (row == null || edge.dstX < 0 || edge.dstX >= row.size()) {
-                continue;
-            }
-            com.megacrit.cardcrawl.map.MapRoomNode node = row.get(edge.dstX);
-            if (node == null || node.room == null) {
-                continue;
-            }
-            java.util.ArrayList<String> next = new java.util.ArrayList<String>();
-            try {
-                for (com.megacrit.cardcrawl.map.MapEdge e2 : node.getEdges()) {
-                    if (e2 == null || e2.dstY < 0 || e2.dstY >= AbstractDungeon.map.size()) {
-                        continue;
-                    }
-                    java.util.ArrayList<com.megacrit.cardcrawl.map.MapRoomNode> nrow =
-                            AbstractDungeon.map.get(e2.dstY);
-                    if (nrow == null || e2.dstX < 0 || e2.dstX >= nrow.size()) {
-                        continue;
-                    }
-                    com.megacrit.cardcrawl.map.MapRoomNode nn = nrow.get(e2.dstX);
-                    if (nn != null && nn.room != null) {
-                        next.add(Gameplay.roomKind(nn.room));
+        boolean firstRoom = !AbstractDungeon.firstRoomChosen
+                || AbstractDungeon.currMapNode == null;
+        if (firstRoom) {
+            // 2.0.1 (user): before the first node is chosen there is no currMapNode, so the old
+            // edge walk produced no advice and no preview button on the opening map. The first row
+            // is the actual choice set.
+            if (!AbstractDungeon.map.isEmpty()) {
+                java.util.List<com.megacrit.cardcrawl.map.MapRoomNode> row =
+                        AbstractDungeon.map.get(0);
+                if (row != null) {
+                    for (int x = 0; x < row.size(); ++x) {
+                        Gameplay.addMapChoice(choices, row.get(x), 0, x);
                     }
                 }
-            } catch (Throwable ignored) {
-                // no lookahead is still a valid choice
             }
-            String kind = Gameplay.roomKind(node.room);
-            choices.add(new spirepilot.venture.VentureAdvisor.MapChoice(
-                    edge.dstY, edge.dstX, kind,
-                    next.toArray(new String[next.size()]),
-                    Gameplay.mapEstTurns(kind), Gameplay.mapEstMs(kind)));
+        } else {
+            for (com.megacrit.cardcrawl.map.MapEdge edge
+                    : AbstractDungeon.currMapNode.getEdges()) {
+                if (edge == null || edge.dstY < 0
+                        || edge.dstY >= AbstractDungeon.map.size()) {
+                    continue;
+                }
+                java.util.List<com.megacrit.cardcrawl.map.MapRoomNode> row =
+                        AbstractDungeon.map.get(edge.dstY);
+                if (row == null || edge.dstX < 0 || edge.dstX >= row.size()) {
+                    continue;
+                }
+                Gameplay.addMapChoice(choices, row.get(edge.dstX), edge.dstY, edge.dstX);
+            }
         }
+        ventureMapChoices = new java.util.ArrayList<
+                spirepilot.venture.VentureAdvisor.MapChoice>(choices);
         spirepilot.venture.VentureAdvisor.MapDecision decision =
                 spirepilot.venture.VentureAdvisor.mapChoice(choices, hp,
                         AbstractDungeon.player.maxHealth, gold);
@@ -3332,45 +3351,113 @@ public final class Gameplay {
                 decision == null ? "" : decision.unknowns,
                 state);
         String suffix = decision != null && decision.reason != null
-                && decision.reason.contains("玩家选取率")
+                && decision.reason.contains("● ")
+                        ? ""
+                        : (decision != null && decision.reason != null
+                        && decision.reason.contains("玩家选取率")
                         ? "；含玩家选取率"
                         : (decision != null
                         && decision.infoSet == spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE_ORACLE
-                        ? "；有实测参考" : "；仅经验判断");
+                        ? "；有实测参考" : "；仅经验判断"));
         ventureMapNode = null;
         if (decision == null || decision.verdict == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE) {
             ventureMapText = "";
         } else if (decision.verdict
                 == spirepilot.venture.VentureAdvisor.Verdict.INDISTINGUISHABLE) {
-            ventureMapText = "副驾驶建议：无法区分（" + decision.reason + suffix + "）";
+            StringBuilder extra = new StringBuilder(eventLines(choices));
+            String boss = spirepilot.venture.RunPeek.bossText();
+            if (!boss.isEmpty()) {
+                extra.append("\n● ").append(boss);
+            }
+            ventureMapText = "副驾驶建议：无法区分（" + decision.reason + suffix
+                    + "）" + extra + "\n● 点下方「求解预览」可比较各战斗";
         } else if (decision.verdict == spirepilot.venture.VentureAdvisor.Verdict.WARN) {
             String pick = decision.choice == null ? "" : decision.choice.kind + "，";
             ventureMapText = "副驾驶建议：" + pick + decision.reason + suffix;
         } else {
-            String peek = spirepilot.venture.RunPeek.forNodeKind(decision.choice.kind);
+            String peek;
+            if ("事件".equals(decision.choice.kind)) {
+                // "?" nodes can turn into a fight/shop/treasure; show the real outcome.
+                spirepilot.venture.RunPeek.Preview p =
+                        spirepilot.venture.RunPeek.previewForNode(
+                                mapNodeAt(decision.choice.row, decision.choice.col));
+                peek = p == null ? "" : p.text;
+            } else {
+                peek = spirepilot.venture.RunPeek.forNodeKind(decision.choice.kind);
+            }
             String boss = spirepilot.venture.RunPeek.bossText();
             if (!peek.isEmpty() && !boss.isEmpty() && !"Boss".equals(decision.choice.kind)) {
                 peek += "；" + boss;
             } else if (peek.isEmpty()) {
                 peek = boss;
             }
-            String peekPart = peek.isEmpty() ? "" : "；" + peek;
+            if (!"事件".equals(decision.choice.kind)) {
+                String ev = eventLines(choices);
+                if (!ev.isEmpty()) {
+                    peek = peek.isEmpty() ? ev.substring(3) : peek + ev;
+                }
+            }
+            String peekPart = peek.isEmpty() ? "" : "\n● " + peek;
             ventureMapText = "副驾驶建议：走" + decision.choice.kind + "（地图上已高亮；"
                     + decision.reason + suffix + peekPart + "）";
-            try {
-                java.util.List<com.megacrit.cardcrawl.map.MapRoomNode> row =
-                        AbstractDungeon.map.get(decision.choice.row);
-                if (row != null) {
-                    ventureMapNode = row.get(decision.choice.col);
-                }
-            } catch (Throwable ignored) {
-                ventureMapNode = null;
-            }
+            ventureMapNode = mapNodeAt(decision.choice.row, decision.choice.col);
         }
         ventureMapKey = AbstractDungeon.currMapNode;
         ventureMapHp = hp;
         ventureMapGold = gold;
         return ventureMapText;
+    }
+
+    /** The map node at (row, col), or null. */
+    private static com.megacrit.cardcrawl.map.MapRoomNode mapNodeAt(int row, int col) {
+        try {
+            java.util.List<com.megacrit.cardcrawl.map.MapRoomNode> r =
+                    AbstractDungeon.map.get(row);
+            return r == null ? null : r.get(col);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * "● 事件：…" bullets for every reachable event node. 2.0.1: the event is read from the node's
+     * pre-generated EventRoom, not re-rolled, so each branch shows the event it will actually give.
+     */
+    private static String eventLines(
+            java.util.List<spirepilot.venture.VentureAdvisor.MapChoice> choices) {
+        if (choices == null) {
+            return "";
+        }
+        java.util.ArrayList<Integer> cols = new java.util.ArrayList<Integer>();
+        java.util.ArrayList<spirepilot.venture.RunPeek.Preview> previews =
+                new java.util.ArrayList<spirepilot.venture.RunPeek.Preview>();
+        for (spirepilot.venture.VentureAdvisor.MapChoice c : choices) {
+            if (c == null || !"事件".equals(c.kind)) {
+                continue;
+            }
+            // A "?" node is not always an event; preview its real outcome (event/shop/fight/...).
+            spirepilot.venture.RunPeek.Preview p =
+                    spirepilot.venture.RunPeek.previewForNode(mapNodeAt(c.row, c.col));
+            if (p == null) {
+                continue;
+            }
+            cols.add(c.col);
+            previews.add(p);
+        }
+        StringBuilder sb = new StringBuilder();
+        boolean many = previews.size() > 1;
+        for (int i = 0; i < previews.size(); ++i) {
+            spirepilot.venture.RunPeek.Preview p = previews.get(i);
+            sb.append("\n● ");
+            if (many) {
+                // Two full option lists overflow the band; the name still tells the branches apart.
+                sb.append("第").append(cols.get(i) + 1).append("列：");
+                sb.append(p.event ? "事件：" + p.name : p.text);
+            } else {
+                sb.append(p.text);
+            }
+        }
+        return sb.toString();
     }
 
     /**
@@ -3440,7 +3527,7 @@ public final class Gameplay {
             if (!ventureFireText.isEmpty()) {
                 String boss = spirepilot.venture.RunPeek.bossText();
                 if (!boss.isEmpty()) {
-                    ventureFireText += "；" + boss;
+                    ventureFireText += "\n● " + boss;
                 }
             }
             ventureFireRoom = room;
@@ -3597,18 +3684,222 @@ public final class Gameplay {
         return cell == null || cell[1] == 0 ? -1 : Math.round(cell[0] / (double) cell[1]);
     }
 
+    /**
+     * Combat kinds among the reachable nodes, for the preview buttons. Independent of whether the
+     * advice could pick one node: two normal options are "indistinguishable", but the player still
+     * wants to see that fight's turns/time.
+     */
+    public static java.util.List<String> previewKinds() {
+        java.util.ArrayList<String> out = new java.util.ArrayList<String>();
+        try {
+            if (AbstractDungeon.player == null
+                    || AbstractDungeon.screen != AbstractDungeon.CurrentScreen.MAP) {
+                return out;
+            }
+            for (spirepilot.venture.VentureAdvisor.MapChoice c : ventureMapChoices) {
+                String kind = c == null ? null : c.kind;
+                if (("普通".equals(kind) || "精英".equals(kind) || "Boss".equals(kind))
+                        && !out.contains(kind)
+                        && spirepilot.venture.RunPeek.encounterKeyFor(kind) != null) {
+                    out.add(kind);
+                }
+            }
+        } catch (Throwable ignored) {
+            return out;
+        }
+        return out;
+    }
+
+    /** First previewable combat kind; kept for callers that only need one. */
+    public static String previewEncounterKind() {
+        java.util.List<String> kinds = previewKinds();
+        return kinds.isEmpty() ? null : kinds.get(0);
+    }
+
+    /** The first reachable node of a combat kind, for the solver-preview marker. */
+    public static int[] previewNodeFor(String kind) {
+        for (spirepilot.venture.VentureAdvisor.MapChoice c : ventureMapChoices) {
+            if (c != null && kind != null && kind.equals(c.kind)) {
+                return new int[]{c.row, c.col};
+            }
+        }
+        return null;
+    }
+
+    /** All reachable nodes of a combat kind, so a path score can choose between same-kind nodes. */
+    public static java.util.List<int[]> previewNodesFor(String kind) {
+        java.util.ArrayList<int[]> out = new java.util.ArrayList<int[]>();
+        for (spirepilot.venture.VentureAdvisor.MapChoice c : ventureMapChoices) {
+            if (c != null && kind != null && kind.equals(c.kind)) {
+                out.add(new int[]{c.row, c.col});
+            }
+        }
+        return out;
+    }
+
+    private static final class PathInfo {
+        final double score;
+        final String text;
+
+        PathInfo(double score, String text) {
+            this.score = score;
+            this.text = text;
+        }
+    }
+
+    /** Best visible path starting at this node, two rows deep, by the map node weights. */
+    public static double previewPathScore(int row, int col, double hpPct, int gold) {
+        PathInfo p = bestPath(row, col, 0, hpPct, gold, 0, 0);
+        return p == null ? Double.NEGATIVE_INFINITY : p.score;
+    }
+
+    public static String previewPathText(int row, int col, double hpPct, int gold) {
+        PathInfo p = bestPath(row, col, 0, hpPct, gold, 0, 0);
+        return p == null ? "" : p.text;
+    }
+
+    private static PathInfo bestPath(int row, int col, int depth, double hpPct, int gold,
+                                     int normalIdx, int eliteIdx) {
+        try {
+            if (AbstractDungeon.map == null || row < 0 || row >= AbstractDungeon.map.size()) {
+                return null;
+            }
+            java.util.List<com.megacrit.cardcrawl.map.MapRoomNode> r =
+                    AbstractDungeon.map.get(row);
+            if (r == null || col < 0 || col >= r.size()) {
+                return null;
+            }
+            com.megacrit.cardcrawl.map.MapRoomNode node = r.get(col);
+            if (node == null || node.room == null) {
+                return null;
+            }
+            String kind = Gameplay.roomKind(node.room);
+            double weight = depth == 0 ? 1.0 : depth == 1 ? 0.7 : 0.4;
+            double self = spirepilot.venture.VentureAdvisor.mapNodeScore(kind, hpPct, gold)
+                    * weight;
+            // Future combat names come from the same pre-generated sequences the game consumes:
+            // normal fights take monsterList[0], then [1], ...; elites take eliteMonsterList[...].
+            String label = kind;
+            int nextNormal = normalIdx;
+            int nextElite = eliteIdx;
+            try {
+                if ("普通".equals(kind) && AbstractDungeon.monsterList != null
+                        && normalIdx >= 0 && normalIdx < AbstractDungeon.monsterList.size()) {
+                    String n = spirepilot.venture.RunPeek.labelFor(
+                            AbstractDungeon.monsterList.get(normalIdx));
+                    if (!n.isEmpty()) {
+                        label = kind + "(" + n + ")";
+                    }
+                    nextNormal = normalIdx + 1;
+                } else if ("精英".equals(kind) && AbstractDungeon.eliteMonsterList != null
+                        && eliteIdx >= 0 && eliteIdx < AbstractDungeon.eliteMonsterList.size()) {
+                    String n = spirepilot.venture.RunPeek.labelFor(
+                            AbstractDungeon.eliteMonsterList.get(eliteIdx));
+                    if (!n.isEmpty()) {
+                        label = kind + "(" + n + ")";
+                    }
+                    nextElite = eliteIdx + 1;
+                } else if ("事件".equals(kind)) {
+                    // "?" nodes may roll into a fight/shop/treasure on entry.
+                    spirepilot.venture.RunPeek.Preview p =
+                            spirepilot.venture.RunPeek.previewForNode(node);
+                    if (p != null) {
+                        label = p.event ? kind + "(" + p.name + ")" : p.text;
+                    }
+                }
+            } catch (Throwable ignored) {
+                // names are decoration; the path score still stands
+            }
+            if (depth >= 2) {
+                return new PathInfo(self, label);
+            }
+            PathInfo bestChild = null;
+            for (com.megacrit.cardcrawl.map.MapEdge e : node.getEdges()) {
+                if (e == null) {
+                    continue;
+                }
+                PathInfo child = bestPath(e.dstY, e.dstX, depth + 1, hpPct, gold,
+                        nextNormal, nextElite);
+                if (child != null && (bestChild == null || child.score > bestChild.score)) {
+                    bestChild = child;
+                }
+            }
+            if (bestChild == null) {
+                return new PathInfo(self, label);
+            }
+            return new PathInfo(self + bestChild.score, label + "→" + bestChild.text);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     /** Screen position of the advised map node, or null when the map is not the current screen. */
     public static float[] ventureMapMarker() {
         try {
             if (!spirepilot.venture.VentureMode.enabled()
-                    || AbstractDungeon.screen != AbstractDungeon.CurrentScreen.MAP
-                    || ventureMapNode == null || ventureMapNode.hb == null) {
+                    || AbstractDungeon.screen != AbstractDungeon.CurrentScreen.MAP) {
+                return null;
+            }
+            // The solver-preview recommendation, once it exists, owns the marker. It carries the
+            // exact first node (two normal nodes are separated by their two-row path, not by the
+            // immediate encounter, which is identical).
+            int[] p = spirepilot.venture.PreviewSession.recommendedNode();
+            if (p == null) {
+                String rec = spirepilot.venture.PreviewSession.recommendedKind();
+                p = rec == null ? null : Gameplay.previewNodeFor(rec);
+            }
+            if (p != null) {
+                if (AbstractDungeon.map != null
+                        && p[0] >= 0 && p[0] < AbstractDungeon.map.size()) {
+                    java.util.List<com.megacrit.cardcrawl.map.MapRoomNode> row =
+                            AbstractDungeon.map.get(p[0]);
+                    if (row != null && p[1] >= 0 && p[1] < row.size()) {
+                        com.megacrit.cardcrawl.map.MapRoomNode n = row.get(p[1]);
+                        if (n != null && n.hb != null) {
+                            return new float[]{n.hb.cX, n.hb.cY};
+                        }
+                    }
+                }
+            }
+            if (ventureMapNode == null || ventureMapNode.hb == null) {
                 return null;
             }
             return new float[]{ventureMapNode.hb.cX, ventureMapNode.hb.cY};
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    /** One reachable starting/next node, with its one-row lookahead and observed cost. */
+    private static void addMapChoice(
+            java.util.List<spirepilot.venture.VentureAdvisor.MapChoice> choices,
+            com.megacrit.cardcrawl.map.MapRoomNode node, int row, int col) {
+        if (node == null || node.room == null) {
+            return;
+        }
+        java.util.ArrayList<String> next = new java.util.ArrayList<String>();
+        try {
+            for (com.megacrit.cardcrawl.map.MapEdge e2 : node.getEdges()) {
+                if (e2 == null || e2.dstY < 0 || e2.dstY >= AbstractDungeon.map.size()) {
+                    continue;
+                }
+                java.util.List<com.megacrit.cardcrawl.map.MapRoomNode> nrow =
+                        AbstractDungeon.map.get(e2.dstY);
+                if (nrow == null || e2.dstX < 0 || e2.dstX >= nrow.size()) {
+                    continue;
+                }
+                com.megacrit.cardcrawl.map.MapRoomNode nn = nrow.get(e2.dstX);
+                if (nn != null && nn.room != null) {
+                    next.add(Gameplay.roomKind(nn.room));
+                }
+            }
+        } catch (Throwable ignored) {
+            // no lookahead is still a valid choice
+        }
+        String kind = Gameplay.roomKind(node.room);
+        choices.add(new spirepilot.venture.VentureAdvisor.MapChoice(
+                row, col, kind, next.toArray(new String[next.size()]),
+                Gameplay.mapEstTurns(kind), Gameplay.mapEstMs(kind)));
     }
 
     private static String roomKind(com.megacrit.cardcrawl.rooms.AbstractRoom room) {

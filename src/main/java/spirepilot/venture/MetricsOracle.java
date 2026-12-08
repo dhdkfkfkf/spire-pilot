@@ -86,8 +86,19 @@ public final class MetricsOracle implements VentureOracle {
         int confidence = (int) Math.max(55, Math.min(85,
                 50 + (bestRate - secondRate) * 1.2));
         return Evaluation.prefer(best, confidence,
-                "玩家选取率 " + fmt(bestRate) + "%（" + compact(samples) + " 次选牌）",
+                "拿 " + cardLabel(best) + "（玩家选取率 " + fmt(bestRate) + "%，"
+                        + compact(samples) + " 次选牌）",
                 VentureAdvisor.Tier.L0);
+    }
+
+    private static String cardLabel(String id) {
+        try {
+            com.megacrit.cardcrawl.cards.AbstractCard c =
+                    com.megacrit.cardcrawl.helpers.CardLibrary.getCard(id);
+            return c == null || c.name == null ? id : c.name;
+        } catch (Throwable ignored) {
+            return id;
+        }
     }
 
     private static String fmt(double v) {
