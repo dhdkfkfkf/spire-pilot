@@ -26,7 +26,7 @@ public final class VentureAdvisor {
 
     static final double CARD_TIE_GAP = 0.8;
     static final double MAP_TIE_GAP = 0.5;
-    static final String CARD_BASIS = "启发式：稀有度/类型/数值/费用/牌组结构";
+    static final String CARD_BASIS = "经验判断：稀有度/类型/数值/费用/牌组；装了 STS Metrics 时含玩家选取率";
     static final String CARD_UNKNOWNS = "未评估：抽牌稳定性、遗物联动、Mod 卡效果";
     static final String MAP_BASIS = "启发式：可达下一层节点类型 + HP/金币";
     static final String MAP_UNKNOWNS = "未评估：牌组强度、精英对局、事件/商店内容、后续路径";
@@ -489,6 +489,10 @@ public final class VentureAdvisor {
                     && deck.attacks * 2 > deck.cards) {
                 s -= 0.5;
             }
+        }
+        // Community usage is a small prior (2.0.1): it nudges the ranking, never decides alone.
+        if (c.cardID != null) {
+            s += MetricsBridge.usageBonus(c.cardID, c.upgraded);
         }
         // C. Act context: act 1 wants front-loaded damage; later acts want scaling.
         if (act == 1) {

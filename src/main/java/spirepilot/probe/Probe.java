@@ -10464,6 +10464,65 @@ public final class Probe {
             }
         });
 
+        Probe.core("S370 2.0.1: player pick rate nudges advice ranking but cannot carry a card",
+                new Runnable(){
+            @Override
+            public void run() {
+                // User: advice should lean more on STS Metrics' online pick rate. The nudge is
+                // capped at +/-2, so a popular common cannot outrank a strong rare on popularity
+                // alone; the table and deck still lead.
+                try {
+                    final java.util.Map<String, spirepilot.venture.MetricsBridge.Stat> rates =
+                            new java.util.HashMap<String, spirepilot.venture.MetricsBridge.Stat>();
+                    rates.put("Strike_R", new spirepilot.venture.MetricsBridge.Stat(70, 5000, 120));
+                    rates.put("Defend_R", new spirepilot.venture.MetricsBridge.Stat(20, 5000, 120));
+                    AbstractCard strike = com.megacrit.cardcrawl.helpers.CardLibrary
+                            .getCopy("Strike_R");
+                    AbstractCard defend = com.megacrit.cardcrawl.helpers.CardLibrary
+                            .getCopy("Defend_R");
+                    spirepilot.venture.DeckSummary deck = spirepilot.venture.DeckSummary.of(
+                            Arrays.asList(strike, defend));
+                    spirepilot.venture.MetricsBridge.setSourceForTest(null);
+                    double baseline = spirepilot.venture.VentureAdvisor.scoreOf(
+                            strike, deck, 1);
+                    spirepilot.venture.MetricsBridge.setSourceForTest(
+                            new spirepilot.venture.MetricsBridge.Source() {
+                                @Override
+                                public spirepilot.venture.MetricsBridge.Stat stat(
+                                        String cardId, boolean upgraded) {
+                                    return rates.get(cardId);
+                                }
+
+                                @Override
+                                public boolean available() {
+                                    return true;
+                                }
+                            });
+                    double popular = spirepilot.venture.VentureAdvisor.scoreOf(
+                            strike, deck, 1);
+                    rates.put("Strike_R", new spirepilot.venture.MetricsBridge.Stat(
+                            5, 5000, 120));
+                    double rarePick = spirepilot.venture.VentureAdvisor.scoreOf(
+                            strike, deck, 1);
+                    rates.put("Strike_R", new spirepilot.venture.MetricsBridge.Stat(
+                            90, 20, 2));
+                    double thin = spirepilot.venture.VentureAdvisor.scoreOf(
+                            strike, deck, 1);
+                    Log.info("  S370: baseline=" + baseline + " popular=" + popular
+                            + " rare=" + rarePick + " thin=" + thin);
+                    Probe.check(popular - rarePick >= 2.0 && popular > baseline
+                                    && rarePick < baseline,
+                            "S370 a well-sampled popular card scores higher", "");
+                    Probe.check(Math.abs(thin - baseline) < 1e-9,
+                            "S370 a thin sample changes nothing", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S370 ran without throwing", String.valueOf(t));
+                } finally {
+                    spirepilot.venture.MetricsBridge.setSourceForTest(null);
+                }
+            }
+        });
+
         Probe.core("S356 A4: the map hint reads only the visible next nodes and the HP/gold economy",
                 new Runnable(){
             @Override
