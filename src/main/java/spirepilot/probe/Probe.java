@@ -9831,11 +9831,17 @@ public final class Probe {
                                 spirepilot.venture.bench.BenchmarkProfile.byId(profileId);
                         java.util.List<String> candidates =
                                 spirepilot.venture.bench.BenchmarkMatrix.candidatesFor(profile);
+                        int cardLimit = Integer.getInteger("spirepilot.bench.cards", 0);
+                        if (cardLimit > 0 && candidates.size() > cardLimit) {
+                            candidates = new java.util.ArrayList<String>(
+                                    candidates.subList(0, cardLimit));
+                        }
                         int seedCount = Integer.getInteger("spirepilot.bench.seeds", 2);
                         long[] seeds = spirepilot.venture.bench.BenchmarkMetrics.seeds(
                                 9336L, seedCount);
-                        Log.info("bench profile=" + profile.id + " cards=" + candidates.size()
-                                + " seeds=" + seedCount + " deck=" + profile.starterDeck.length);
+                        Log.info("bench profile=" + profile.id + " act=" + act
+                                + " cards=" + candidates.size() + " seeds=" + seedCount
+                                + " deck=" + profile.deckFor(act).length);
                         final int[] done = {0};
                         final int total = candidates.size();
                         final long started = System.currentTimeMillis();
@@ -9853,7 +9859,7 @@ public final class Probe {
                                     }
                                 };
                         rows = spirepilot.venture.bench.BenchmarkMatrix.runPooled(
-                                fixtures, profile.starterDeck, profile.relics,
+                                fixtures, profile.deckFor(act), profile.relics,
                                 candidates, seeds, 800L, progress);
                         String tableName = profile.tableResource.substring(1);
                         if (act != 1) {
@@ -9887,8 +9893,12 @@ public final class Probe {
                             + " file=" + out);
                     Probe.check(loaded,
                             "S360 the harness writes a table the runtime can load", out.toString());
-                    Probe.check(rows.isEmpty() || "L1a".equals(rows.get(0).tier),
-                            "S360 the row carries its sample count and tier", "");
+                    // The default smoke has 6 paired fights (L1a); a full act run with 4 seeds has
+                    // 12+ and is L1b. Either is valid as long as the tier matches the sample.
+                    String tier0 = rows.isEmpty() ? "" : rows.get(0).tier;
+                    Probe.check(rows.isEmpty()
+                                    || ("L1b".equals(tier0) == (rows.get(0).fights >= 12)),
+                            "S360 the row carries its sample count and tier", tier0);
                 } catch (Throwable t) {
                     Probe.check(false, "S360 ran without throwing", String.valueOf(t));
                 } finally {
@@ -9924,6 +9934,43 @@ public final class Probe {
                             "S361 an uncovered option still makes the decision no-advice", "");
                 } catch (Throwable t) {
                     Probe.check(false, "S361 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S378 2.0.2: every shipped profile covers acts 1-3 at L1b", new Runnable(){
+            @Override
+            public void run() {
+                // The 2.0.2 tables were generated for act 1-3 per profile; a missing act would put
+                // the card-reward advice back to "act-1 only" without any visible error.
+                try {
+                    String[][] cases = {
+                            {"/spirepilot-bench.tsv", "Bludgeon"},
+                            {"/spirepilot-bench-green.tsv", "A Thousand Cuts"},
+                            {"/spirepilot-bench-blue.tsv", "Ball Lightning"},
+                            {"/spirepilot-bench-purple.tsv", "EmptyFist"}
+                    };
+                    for (String[] c : cases) {
+                        spirepilot.venture.bench.BenchmarkTable t =
+                                spirepilot.venture.bench.BenchmarkTable.loadResource(c[0]);
+                        boolean acts = t.acts().contains(1) && t.acts().contains(2)
+                                && t.acts().contains(3);
+                        boolean rows = t.get(c[1], 1, 20) != null && t.get(c[1], 2, 20) != null
+                                && t.get(c[1], 3, 20) != null;
+                        Log.info("  S378 " + c[0] + ": rows=" + t.size() + " acts=" + t.acts()
+                                + " " + c[1] + "=" + rows + " l1b=" + t.hasTier("L1b"));
+                        Probe.check(acts && rows && t.hasTier("L1b"),
+                                "S378 " + c[0] + " covers acts 1-3 with measured rows", "");
+                    }
+                    spirepilot.venture.TableOracle oracle =
+                            spirepilot.venture.TableOracle.loadDefault();
+                    spirepilot.venture.VentureOracle.Evaluation act2 =
+                            oracle.evaluate("card_reward", Arrays.asList("Bludgeon"),
+                                    "act=2,asc=20");
+                    Probe.check(act2.available && "Bludgeon".equals(act2.preferred),
+                            "S378 the runtime oracle answers a covered act-2 card", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S378 ran without throwing", String.valueOf(t));
                 }
             }
         });
@@ -10811,6 +10858,63 @@ public final class Probe {
                                     + " rng=" + counter + "->" + counterAfter);
                 } catch (Throwable t) {
                     Probe.check(false, "S376 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+        Probe.core("S377 2.0.2: a Wish choose-one is part of the plan, not a fresh solve",
+                new Runnable(){
+            @Override
+            public void run() {
+                // Player report 2026-12-08 (Watcher, floor 16): the plan had already picked a Wish
+                // option, but the live choose-one screen started a new solve. This gate pins the
+                // search side: playing Wish must leave a REWARD selection in the chosen line.
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 20261208L;
+                    spec.maxHealth = 80;
+                    spec.playerClass = "com.megacrit.cardcrawl.characters.Watcher";
+                    spec.playerClassEnum =
+                            com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass.WATCHER;
+                    spec.relics = new String[]{"Pure Water"};
+                    spec.deck = new String[]{"Wish", "Wish", "Wish", "Wish", "Wish"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Gameplay.reset();
+                    spirepilot.search.Solver.Result r =
+                            spirepilot.search.Solver.solve(
+                                    spirepilot.mirror.World.captureLive(), 10, 24, 4000L);
+                    boolean wish = false;
+                    boolean choice = false;
+                    if (r != null && r.plan != null) {
+                        for (spirepilot.search.Solver.Step s : r.plan) {
+                            if (s == null || s.action == null) {
+                                continue;
+                            }
+                            Log.info("  S377 step " + s.turn + ": card=" + s.action.cardId
+                                    + " sel=" + s.action.isSelection()
+                                    + " choice=[" + s.action.choice + "]"
+                                    + " kinds=[" + s.action.screenKinds + "]");
+                            if ("Wish".equals(s.action.cardId)) {
+                                wish = true;
+                            }
+                            if (s.action.screenKinds != null
+                                    && s.action.screenKinds.indexOf("REWARD") >= 0
+                                    && s.action.choice != null && !s.action.choice.isEmpty()) {
+                                choice = true;
+                            }
+                        }
+                    }
+                    Log.info("  S377: wish=" + wish + " choice=" + choice
+                            + " steps=" + (r == null || r.plan == null ? -1 : r.plan.size()));
+                    Probe.check(wish, "S377 the line plays Wish", "");
+                    Probe.check(choice,
+                            "S377 the Wish screen answer is recorded in the plan", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S377 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { Gameplay.reset(); } catch (Throwable ignored) { }
+                    try { spirepilot.mirror.World.forceRestore(); } catch (Throwable ignored) { }
                 }
             }
         });

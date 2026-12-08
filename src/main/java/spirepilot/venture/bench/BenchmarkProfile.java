@@ -23,39 +23,60 @@ public final class BenchmarkProfile {
     /** Colorless cards can appear in any character's rewards; the tables include them. */
     public final boolean includeColorless;
     public final String[] starterDeck;
+    /** 2.0.2: decks the harness pairs with act-2/3 fixtures (null = use the starter deck). */
+    public final String[] act2Deck;
+    public final String[] act3Deck;
     public final String[] relics;
 
     private BenchmarkProfile(String id, String tableResource, String cardPrefix,
                              AbstractCard.CardColor color, boolean includeColorless,
-                             String[] starterDeck, String[] relics) {
+                             String[] starterDeck, String[] act2Deck, String[] act3Deck,
+                             String[] relics) {
         this.id = id;
         this.tableResource = tableResource;
         this.cardPrefix = cardPrefix;
         this.color = color;
         this.includeColorless = includeColorless;
         this.starterDeck = starterDeck;
+        this.act2Deck = act2Deck;
+        this.act3Deck = act3Deck;
         this.relics = relics;
+    }
+
+    /** The control deck for an act: a real mid-game deck from act 2 on, the starter for act 1. */
+    public String[] deckFor(int act) {
+        if (act >= 3 && act3Deck != null) {
+            return act3Deck;
+        }
+        if (act == 2 && act2Deck != null) {
+            return act2Deck;
+        }
+        return starterDeck;
     }
 
     public static final BenchmarkProfile VANILLA = new BenchmarkProfile(
             "red", "/spirepilot-bench.tsv", null, AbstractCard.CardColor.RED, true,
-            BenchmarkDecks.ACT1_BASE, new String[]{"Burning Blood"});
+            BenchmarkDecks.ACT1_BASE, BenchmarkDecks.RED_ACT2, BenchmarkDecks.RED_ACT3,
+            new String[]{"Burning Blood"});
 
     public static final BenchmarkProfile GREEN = new BenchmarkProfile(
             "green", "/spirepilot-bench-green.tsv", null, AbstractCard.CardColor.GREEN, true,
-            BenchmarkDecks.SILENT_BASE, new String[]{"Ring of the Snake"});
+            BenchmarkDecks.SILENT_BASE, BenchmarkDecks.GREEN_ACT2, BenchmarkDecks.GREEN_ACT3,
+            new String[]{"Ring of the Snake"});
 
     public static final BenchmarkProfile BLUE = new BenchmarkProfile(
             "blue", "/spirepilot-bench-blue.tsv", null, AbstractCard.CardColor.BLUE, true,
-            BenchmarkDecks.DEFECT_BASE, new String[]{"Cracked Core"});
+            BenchmarkDecks.DEFECT_BASE, BenchmarkDecks.BLUE_ACT2, BenchmarkDecks.BLUE_ACT3,
+            new String[]{"Cracked Core"});
 
     public static final BenchmarkProfile PURPLE = new BenchmarkProfile(
             "purple", "/spirepilot-bench-purple.tsv", null, AbstractCard.CardColor.PURPLE, true,
-            BenchmarkDecks.WATCHER_BASE, new String[]{"Pure Water"});
+            BenchmarkDecks.WATCHER_BASE, BenchmarkDecks.PURPLE_ACT2, BenchmarkDecks.PURPLE_ACT3,
+            new String[]{"Pure Water"});
 
     public static final BenchmarkProfile ZIXIU = new BenchmarkProfile(
             "zixiu", "/spirepilot-bench-zixiu.tsv", "zixiu.cards.", null, true,
-            BenchmarkDecks.ZIXIU_STARTER, new String[]{"zixiu:TuBi"});
+            BenchmarkDecks.ZIXIU_STARTER, null, null, new String[]{"zixiu:TuBi"});
 
     public static BenchmarkProfile byId(String id) {
         if (id == null) {

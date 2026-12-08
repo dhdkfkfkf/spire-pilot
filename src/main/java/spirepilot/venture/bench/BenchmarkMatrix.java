@@ -38,15 +38,11 @@ public final class BenchmarkMatrix {
             List<BenchmarkFixture> fixtures, String[] deck, String[] relics,
             List<String> candidates, long[] seeds, long budgetMs,
             BenchmarkHarness.Progress progress) {
-        ArrayList<BenchmarkHarness.Comparison> rows =
-                new ArrayList<BenchmarkHarness.Comparison>();
         if (candidates == null) {
-            return rows;
+            return new ArrayList<BenchmarkHarness.Comparison>();
         }
-        for (String card : candidates) {
-            rows.add(BenchmarkHarness.runPooled(fixtures, deck, relics, card, seeds, budgetMs,
-                    progress));
-        }
-        return rows;
+        // 2.0.2: one control arm per (fixture, seed), reused for every card.
+        return BenchmarkHarness.runPooledAll(fixtures, deck, relics, candidates, seeds, budgetMs,
+                progress);
     }
 }

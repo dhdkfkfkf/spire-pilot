@@ -296,7 +296,13 @@ public final class Hud implements PostRenderSubscriber {
         // about the fight on screen, and those frames are exactly where the game is busy loading.
         // m05752: and nothing at all outside a fight. The map, the event screens and the rest site
         // are all GAMEPLAY, so the old check let the panel sit on top of the map with nothing to say.
-        if (!demo && !spirepilot.ui.PhaseGate.fighting()) {
+        // 2.0.2 (player report 2026-12-08): a fade is NOT "outside a fight". During the fade into
+        // combat the old card-reward advice was still cached and PhaseGate.fighting() is false, so
+        // the band drew on top of the fight for the fade's duration. Only stable non-combat frames
+        // get the out-of-combat band.
+        boolean fading = com.megacrit.cardcrawl.dungeons.AbstractDungeon.isFadingIn
+                || com.megacrit.cardcrawl.dungeons.AbstractDungeon.isFadingOut;
+        if (!demo && !spirepilot.ui.PhaseGate.fighting() && !fading) {
             // A1/A4: outside a fight the combat panel is intentionally hidden; the card-reward and
             // map hints get a one-band surface of their own. A hidden panel means no hint either.
             if (enabled) {

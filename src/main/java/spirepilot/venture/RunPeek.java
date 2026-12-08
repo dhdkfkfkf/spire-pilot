@@ -90,7 +90,7 @@ public final class RunPeek {
             }
             // Already entered or restored from a save: the room carries its event.
             if (node.room.event != null) {
-                return eventPreview(node.room.event);
+                return eventPreview(node.room.event, "");
             }
             if (!(node.room instanceof com.megacrit.cardcrawl.rooms.EventRoom)) {
                 return null;
@@ -130,8 +130,21 @@ public final class RunPeek {
                             AbstractDungeon.generateEvent(
                                     new com.megacrit.cardcrawl.random.Random(
                                             seed, roll.counter));
+                    // generateEvent -> EventHelper.getEvent(key) records the key. The key is the
+                    // authoritative name source: a mod event that does not declare its own NAME
+                    // otherwise inherits AbstractEvent.NAME, i.e. the LAST vanilla event's name.
+                    String evKeyNow = "";
+                    try {
+                        evKeyNow = com.megacrit.cardcrawl.helpers.EventHelper
+                                .getMostRecentEventID();
+                    } catch (Throwable ignored) {
+                        evKeyNow = "";
+                    }
                     p = ev == null ? new Preview("事件", "?→事件", true)
-                            : eventPreview(ev);
+                            : eventPreview(ev, evKeyNow);
+                    if (p == null) {
+                        p = new Preview("事件", "?→事件", true);
+                    }
                     if (p == null) {
                         p = new Preview("事件", "?→事件", true);
                     }
@@ -192,8 +205,9 @@ public final class RunPeek {
         return "事件";
     }
 
-    private static Preview eventPreview(com.megacrit.cardcrawl.events.AbstractEvent ev) {
-        String name = eventName(ev);
+    private static Preview eventPreview(com.megacrit.cardcrawl.events.AbstractEvent ev,
+                                        String key) {
+        String name = eventName(ev, key);
         if (name.isEmpty()) {
             return null;
         }
@@ -373,34 +387,30 @@ public final class RunPeek {
         }
     }
 
-    private static String eventName(com.megacrit.cardcrawl.events.AbstractEvent ev) {
+    private static String eventName(com.megacrit.cardcrawl.events.AbstractEvent ev, String key) {
         if (ev == null) {
             return "";
         }
-        // Each event subclass owns its static NAME; the base class field is not the event's name.
-        String name = eventString(ev, "NAME");
-        if (placeholder(name)) {
-            name = "";
+        // The event key is authoritative: its EventStrings entry is what the game itself shows.
+        String name = "";
+        if (key != null && !key.isEmpty()) {
+            try {
+                com.megacrit.cardcrawl.localization.EventStrings strings =
+                        CardCrawlGame.languagePack.getEventString(key);
+                if (strings != null && !placeholder(strings.NAME)) {
+                    name = strings.NAME;
+                }
+            } catch (Throwable ignored) {
+                // fall through to the class
+            }
         }
         if (name.isEmpty()) {
-            // generateEvent -> EventHelper.getEvent(key) records the key; some mod events declare
-            // NAME = "MISSING_NAME", but their strings are registered under that key.
-            String key = "";
-            try {
-                key = com.megacrit.cardcrawl.helpers.EventHelper.getMostRecentEventID();
-            } catch (Throwable ignored) {
-                // no key, try the class name below
-            }
-            if (key != null && !key.isEmpty()) {
-                try {
-                    com.megacrit.cardcrawl.localization.EventStrings strings =
-                            CardCrawlGame.languagePack.getEventString(key);
-                    if (strings != null && !placeholder(strings.NAME)) {
-                        name = strings.NAME;
-                    }
-                } catch (Throwable ignored) {
-                    // fall through
-                }
+            // 2.0.2 (player report, 圣主 event): a mod event that does NOT declare its own NAME
+            // inherits AbstractEvent.NAME, which is another (vanilla) event's name. Only accept a
+            // NAME that is declared below AbstractEvent.
+            String own = ownEventString(ev, "NAME");
+            if (!placeholder(own)) {
+                name = own;
             }
         }
         if (name.isEmpty()) {
@@ -421,6 +431,30 @@ public final class RunPeek {
             name = ev.getClass().getSimpleName();
         }
         return cleanEventText(name);
+    }
+
+    /** A field value only when the field is declared below AbstractEvent (not the shared base). */
+    private static String ownEventString(Object event, String field) {
+        if (event == null) {
+            return "";
+        }
+        for (Class<?> c = event.getClass(); c != null && c != Object.class;
+                c = c.getSuperclass()) {
+            if (c == com.megacrit.cardcrawl.events.AbstractEvent.class) {
+                break;
+            }
+            try {
+                java.lang.reflect.Field f = c.getDeclaredField(field);
+                f.setAccessible(true);
+                Object v = f.get(null);
+                return v instanceof String ? (String) v : "";
+            } catch (NoSuchFieldException ignored) {
+                // keep walking up, but stop before the shared base class
+            } catch (Throwable ignored) {
+                return "";
+            }
+        }
+        return "";
     }
 
     private static boolean placeholder(String s) {

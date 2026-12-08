@@ -2984,6 +2984,12 @@ public final class Gameplay {
             if (AbstractDungeon.player == null) {
                 return "";
             }
+            // 2.0.2: a choose-one screen during a fight (Wish/Discovery) is a CARD_REWARD screen
+            // too. The out-of-combat advice must never render there: it would cover the combat UI
+            // and answer a different question.
+            if (Gameplay.inRoomCombat()) {
+                return "";
+            }
             if (AbstractDungeon.screen == AbstractDungeon.CurrentScreen.CARD_REWARD) {
                 return Gameplay.cardRewardHint();
             }
@@ -6525,7 +6531,18 @@ public final class Gameplay {
             // Discovery / choose-one screen: a real decision the plan already made. Answer it the way
             // a click would and let the frozen action retrieve the card -- then the plan continues.
             String pick = pending == null || pending.action.choice == null ? "" : pending.action.choice;
+            // 2.0.2 (player report 2026-12-08, Wish): the screen can open a frame or two AFTER its
+            // step resolved, so `pending` is already null while the answer the plan recorded is
+            // still in the pendingChoice window (see the comment when the step is submitted). Read
+            // that fallback here too; without it this branch called the screen "off-plan" and
+            // started a fresh solve the player never asked for.
+            if (pick.isEmpty() && pendingChoice != null && !pendingChoice.isEmpty()) {
+                pick = Gameplay.firstSegment(pendingChoice);
+            }
             String pickText = choiceText(pending);
+            if (pickText.isEmpty() && pendingChoice != null && !pendingChoice.isEmpty()) {
+                pickText = choiceSegmentText();
+            }
             // B158 (user m14819/m15075): no guessing, same rule as the hand/pile screens below. A
             // reward screen the plan has no answer for is a live/sandbox difference; answering it with
             // "the best card" invents a state the plan never assumed.

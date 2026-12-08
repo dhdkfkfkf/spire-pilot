@@ -132,6 +132,55 @@ public final class BenchmarkHarness {
         void onCard(String cardId, int fights);
     }
 
+    /**
+     * 2.0.2: the full matrix for one act. The control arm depends only on (fixture, seed, deck,
+     * relics), so it is solved ONCE and reused for every candidate; the old per-candidate path ran
+     * it again for each card and doubled the table job.
+     */
+    public static java.util.List<Comparison> runPooledAll(List<BenchmarkFixture> fixtures,
+                                                          String[] deck, String[] relics,
+                                                          List<String> candidates, long[] seeds,
+                                                          long budgetMs, Progress progress) {
+        java.util.ArrayList<Comparison> out = new java.util.ArrayList<Comparison>();
+        if (fixtures == null || fixtures.isEmpty() || seeds == null || seeds.length == 0
+                || candidates == null) {
+            return out;
+        }
+        Arm[][] controls = new Arm[fixtures.size()][seeds.length];
+        for (int i = 0; i < fixtures.size(); ++i) {
+            for (int j = 0; j < seeds.length; ++j) {
+                controls[i][j] = solve(fixtures.get(i), deck, relics, seeds[j], budgetMs);
+            }
+        }
+        int n = fixtures.size() * seeds.length;
+        for (String candidate : candidates) {
+            double[] deltas = new double[n];
+            int k = 0;
+            int wins = 0;
+            int controlWins = 0;
+            for (int i = 0; i < fixtures.size(); ++i) {
+                for (int j = 0; j < seeds.length; ++j) {
+                    Arm cand = solve(fixtures.get(i), BenchmarkDecks.with(deck, candidate),
+                            relics, seeds[j], budgetMs);
+                    deltas[k++] = cand.hpLoss - controls[i][j].hpLoss;
+                    if (cand.win) {
+                        ++wins;
+                    }
+                    if (controls[i][j].win) {
+                        ++controlWins;
+                    }
+                }
+            }
+            if (progress != null) {
+                progress.onCard(candidate, n);
+            }
+            BenchmarkFixture first = fixtures.get(0);
+            out.add(new Comparison(candidate, first.act, first.ascension, n, wins, controlWins,
+                    mean(deltas), ci95(deltas)));
+        }
+        return out;
+    }
+
     private static Arm solve(BenchmarkFixture fixture, String[] deck, String[] relics, long seed,
                              long budgetMs) {
         Synthetic.Spec spec = new Synthetic.Spec();
