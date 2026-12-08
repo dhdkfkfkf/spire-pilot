@@ -28,8 +28,8 @@ public final class VentureAdvisor {
     static final double MAP_TIE_GAP = 0.5;
     static final String CARD_BASIS = "经验判断：稀有度/类型/数值/费用/牌组；装了 STS Metrics 时含玩家选取率";
     static final String CARD_UNKNOWNS = "未评估：抽牌稳定性、遗物联动、Mod 卡效果";
-    static final String MAP_BASIS = "启发式：可达下一层节点类型 + HP/金币";
-    static final String MAP_UNKNOWNS = "未评估：牌组强度、精英对局、事件/商店内容、后续路径";
+    static final String MAP_BASIS = "经验判断：可达节点类型 + HP/金币 + 同类历史回合/计算时间";
+    static final String MAP_UNKNOWNS = "未评估：牌组强度、下一场具体遭遇、事件/商店内容、后续路径";
     static final String FIRE_BASIS = "启发式：当前 HP + 可见篝火选项";
     static final String FIRE_UNKNOWNS = "未评估：升级哪张牌、后续路线、遗物联动";
     static final String SHOP_BASIS = "启发式：金币 + 可见商品 + 沙盒基准";
@@ -168,16 +168,27 @@ public final class VentureAdvisor {
         public final String kind;
         /** Room kinds reachable one row further; null/empty means "no further information". */
         public final String[] nextKinds;
+        /** Observed average fight turns for this room kind this run; -1 when unknown. */
+        public final int estTurns;
+        /** Observed average solver time in ms; -1 when unknown. */
+        public final long estMs;
 
         public MapChoice(int row, int col, String kind) {
-            this(row, col, kind, null);
+            this(row, col, kind, null, -1, -1L);
         }
 
         public MapChoice(int row, int col, String kind, String[] nextKinds) {
+            this(row, col, kind, nextKinds, -1, -1L);
+        }
+
+        public MapChoice(int row, int col, String kind, String[] nextKinds,
+                         int estTurns, long estMs) {
             this.row = row;
             this.col = col;
             this.kind = kind == null ? "未知" : kind;
             this.nextKinds = nextKinds;
+            this.estTurns = estTurns;
+            this.estMs = estMs;
         }
 
         public String label() {
@@ -261,12 +272,48 @@ public final class VentureAdvisor {
         }
         double gap = second == null ? bestScore : Math.max(0, bestScore - secondScore);
         if (second != null && gap < MAP_TIE_GAP) {
-            return new MapDecision(null, best.kind + " 与 " + second.kind + " 差异不显著", 50,
-                    Verdict.INDISTINGUISHABLE, Tier.L0, MAP_BASIS, MAP_UNKNOWNS);
+            // 2.0.1 (user): near-equal routes prefer the room kind whose fights actually ended
+            // sooner this run, then the one that took less solver time. The next encounter is still
+            // unknown; this is a same-kind historical estimate, not a lookahead.
+            MapChoice cheaper = cheaper(best, second);
+            if (cheaper == null) {
+                return new MapDecision(null, best.kind + " 与 " + second.kind + " 差异不显著", 50,
+                        Verdict.INDISTINGUISHABLE, Tier.L0, MAP_BASIS, MAP_UNKNOWNS);
+            }
+            best = cheaper;
+            gap = MAP_TIE_GAP;
         }
         int confidence = (int) Math.max(50, Math.min(90, 55 + gap * 10));
         return new MapDecision(best, "HP " + Math.round(hpPct * 100)
-                + "%，金币 " + gold, confidence, Verdict.PREFER, Tier.L0, MAP_BASIS, MAP_UNKNOWNS);
+                + "%，金币 " + gold + costText(best), confidence, Verdict.PREFER, Tier.L0,
+                MAP_BASIS, MAP_UNKNOWNS);
+    }
+
+    /** Fewer predicted turns wins; on a tie, less solver time. Null when neither is known. */
+    public static MapChoice cheaper(MapChoice a, MapChoice b) {
+        if (a == null || b == null) {
+            return null;
+        }
+        if (a.estTurns > 0 && b.estTurns > 0 && a.estTurns != b.estTurns) {
+            return a.estTurns < b.estTurns ? a : b;
+        }
+        if (a.estTurns > 0 && b.estTurns > 0 && a.estMs > 0 && b.estMs > 0
+                && a.estMs != b.estMs) {
+            return a.estMs < b.estMs ? a : b;
+        }
+        return null;
+    }
+
+    static String costText(MapChoice c) {
+        if (c == null || c.estTurns <= 0) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder("；预计 ").append(c.estTurns).append(" 回合");
+        if (c.estMs > 0) {
+            sb.append("，计算 ").append(String.format(java.util.Locale.ROOT, "%.1f",
+                    c.estMs / 1000.0)).append("s");
+        }
+        return sb.toString();
     }
 
     static double nodeScore(String kind, double hpPct, int gold) {

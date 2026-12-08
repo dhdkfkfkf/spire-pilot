@@ -248,6 +248,15 @@ public final class Gameplay {
     private static String ventureMapText = "";
     /** The node the map advice chose; the Hud draws a marker around it instead of a row/column. */
     private static com.megacrit.cardcrawl.map.MapRoomNode ventureMapNode;
+    /**
+     * Per room-kind fight cost observed THIS run: [sum, count] of predicted turns and solver ms.
+     * The map cannot see the next encounter, so these same-kind averages are the honest estimate;
+     * they also break near-ties in the route advice (fewer turns, then less compute).
+     */
+    private static final java.util.Map<String, long[]> MAP_TURNS =
+            new java.util.HashMap<String, long[]>();
+    private static final java.util.Map<String, long[]> MAP_MS =
+            new java.util.HashMap<String, long[]>();
     /** 2.0 advice bands: campfire and shop, cached by the screen state they were computed from. */
     private static Object ventureFireRoom;
     private static int ventureFireHp = -1;
@@ -2160,6 +2169,9 @@ public final class Gameplay {
                     // P2: resolve the armed prediction against this fight, before anything else can
                     // move the board (hp, deck, act) it was made for.
                     Gameplay.noteCalibrationFightEnd();
+                    // Map advice: remember what this room kind actually cost (turns + solve ms).
+                    Gameplay.noteMapCost(
+                            Gameplay.roomKind(AbstractDungeon.getCurrRoom()), plan);
                     Log.info("fight over: the route stays on the panel | " + status);
                 }
             }
@@ -2554,6 +2566,9 @@ public final class Gameplay {
     }
 
     public static void reset() {
+        // A new run/gate has its own room-cost history; stale averages must not leak into it.
+        MAP_TURNS.clear();
+        MAP_MS.clear();
         // A running search belongs to the fight being forgotten. Cancelling it here keeps a late
         // finishQuick() from adopting a plan for a board that is gone: a gate that reset right
         // before its own solve read the old search's "计算没有结果" instead of starting clean, which
@@ -3282,9 +3297,11 @@ public final class Gameplay {
             } catch (Throwable ignored) {
                 // no lookahead is still a valid choice
             }
+            String kind = Gameplay.roomKind(node.room);
             choices.add(new spirepilot.venture.VentureAdvisor.MapChoice(
-                    edge.dstY, edge.dstX, Gameplay.roomKind(node.room),
-                    next.toArray(new String[next.size()])));
+                    edge.dstY, edge.dstX, kind,
+                    next.toArray(new String[next.size()]),
+                    Gameplay.mapEstTurns(kind), Gameplay.mapEstMs(kind)));
         }
         spirepilot.venture.VentureAdvisor.MapDecision decision =
                 spirepilot.venture.VentureAdvisor.mapChoice(choices, hp,
@@ -3527,6 +3544,39 @@ public final class Gameplay {
             out.add(new spirepilot.venture.VentureAdvisor.Purchase(c.cardID,
                     c.name + (c.upgraded ? "+" : ""), c.price, score, tier));
         }
+    }
+
+    /** Record what a finished fight actually cost, keyed by its room kind. */
+    private static void noteMapCost(String kind, Solver.Result r) {
+        if (kind == null || r == null || r.predictedTurns <= 0) {
+            return;
+        }
+        addAvg(MAP_TURNS, kind, r.predictedTurns);
+        if (r.millis > 0) {
+            addAvg(MAP_MS, kind, r.millis);
+        }
+    }
+
+    private static void addAvg(java.util.Map<String, long[]> map, String kind, long value) {
+        long[] cell = map.get(kind);
+        if (cell == null) {
+            map.put(kind, new long[]{value, 1});
+        } else {
+            cell[0] += value;
+            ++cell[1];
+        }
+    }
+
+    /** Average predicted turns for this room kind, or -1 when this run has no sample yet. */
+    private static int mapEstTurns(String kind) {
+        long[] cell = kind == null ? null : MAP_TURNS.get(kind);
+        return cell == null || cell[1] == 0 ? -1 : (int) Math.round(cell[0] / (double) cell[1]);
+    }
+
+    /** Average solve time in ms for this room kind, or -1 when this run has no sample yet. */
+    private static long mapEstMs(String kind) {
+        long[] cell = kind == null ? null : MAP_MS.get(kind);
+        return cell == null || cell[1] == 0 ? -1 : Math.round(cell[0] / (double) cell[1]);
     }
 
     /** Screen position of the advised map node, or null when the map is not the current screen. */

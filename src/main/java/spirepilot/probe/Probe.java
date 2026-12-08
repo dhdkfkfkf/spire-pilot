@@ -10586,6 +10586,53 @@ public final class Probe {
             }
         });
 
+        Probe.core("S372 2.0.1: near-equal map routes prefer fewer turns, then less solver time",
+                new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    spirepilot.venture.VentureAdvisor.MapChoice fast =
+                            new spirepilot.venture.VentureAdvisor.MapChoice(
+                                    3, 0, "普通", null, 4, 1200L);
+                    spirepilot.venture.VentureAdvisor.MapChoice slow =
+                            new spirepilot.venture.VentureAdvisor.MapChoice(
+                                    3, 1, "普通", null, 7, 900L);
+                    spirepilot.venture.VentureAdvisor.MapChoice sameTurnsSlow =
+                            new spirepilot.venture.VentureAdvisor.MapChoice(
+                                    3, 2, "普通", null, 4, 4000L);
+                    spirepilot.venture.VentureAdvisor.MapChoice unknown =
+                            new spirepilot.venture.VentureAdvisor.MapChoice(
+                                    3, 3, "普通");
+                    spirepilot.venture.VentureAdvisor.MapDecision pick =
+                            spirepilot.venture.VentureAdvisor.mapChoice(
+                                    Arrays.asList(slow, fast), 60, 80, 100);
+                    spirepilot.venture.VentureAdvisor.MapDecision timeTie =
+                            spirepilot.venture.VentureAdvisor.mapChoice(
+                                    Arrays.asList(sameTurnsSlow, fast), 60, 80, 100);
+                    spirepilot.venture.VentureAdvisor.MapDecision elite =
+                            spirepilot.venture.VentureAdvisor.mapChoice(
+                                    Arrays.asList(fast,
+                                            new spirepilot.venture.VentureAdvisor.MapChoice(
+                                                    3, 4, "精英", null, 9, 9000L)),
+                                    75, 80, 100);
+                    Log.info("  S372: pick=" + (pick.choice == null ? "-" : pick.choice.col)
+                            + " timeTie=" + (timeTie.choice == null ? "-" : timeTie.choice.col)
+                            + " elite=" + (elite.choice == null ? "-" : elite.choice.kind)
+                            + " text=" + (pick.choice == null ? "" : pick.reason));
+                    Probe.check(pick.choice != null && pick.choice.col == 0,
+                            "S372 fewer predicted turns wins a near tie", "");
+                    Probe.check(timeTie.choice != null && timeTie.choice.col == 0,
+                            "S372 equal turns fall back to less solver time", "");
+                    Probe.check(elite.choice != null && "精英".equals(elite.choice.kind),
+                            "S372 the room-value gap still outranks fight cost", "");
+                    Probe.check(spirepilot.venture.VentureAdvisor.cheaper(unknown, fast) == null,
+                            "S372 no estimate means no cost-based override", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S372 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
         Probe.core("S356 A4: the map hint reads only the visible next nodes and the HP/gold economy",
                 new Runnable(){
             @Override
