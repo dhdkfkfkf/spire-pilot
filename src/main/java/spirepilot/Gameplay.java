@@ -3201,6 +3201,27 @@ public final class Gameplay {
         return "\n● 自动：将拿这张（实测更优）";
     }
 
+    /**
+     * 2.0.3 (player report): when no offered card has a table row for this act/ascension, say so.
+     * Otherwise the band silently drops the 实测 line and looks like a regression.
+     */
+    private static boolean tableCoversReward(java.util.List<AbstractCard> group) {
+        try {
+            spirepilot.venture.bench.BenchmarkTable t =
+                    spirepilot.venture.TableOracle.forPlayer().table();
+            for (AbstractCard c : group) {
+                if (c != null && (t.get(c.cardID, AbstractDungeon.actNum,
+                        AbstractDungeon.ascensionLevel) != null
+                        || t.get(c.cardID, AbstractDungeon.actNum, 20) != null)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+            // no table is the same answer as no row
+        }
+        return false;
+    }
+
     private static String cardRewardHint() {
         if (AbstractDungeon.cardRewardScreen == null
                 || AbstractDungeon.cardRewardScreen.rewardGroup == null
@@ -3276,6 +3297,11 @@ public final class Gameplay {
             }
         }
         // 2.0.1 (user): "开了自动取牌也不生效" -- say WHY it did not fire, in the same band.
+        if (decision != null && decision.tier == spirepilot.venture.VentureAdvisor.Tier.L0
+                && !Gameplay.tableCoversReward(group)) {
+            ventureHintText += "\n● 实测：本难度（进阶" + AbstractDungeon.ascensionLevel
+                    + "）暂无这张牌的数据";
+        }
         ventureHintText += Gameplay.autoPickStatus(decision);
         String boss = spirepilot.venture.RunPeek.bossText();
         if (!boss.isEmpty()) {

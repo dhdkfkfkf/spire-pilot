@@ -86,8 +86,9 @@ public final class TableOracle implements VentureOracle {
         String best = null;
         double bestScore = Double.NEGATIVE_INFINITY;
         BenchmarkTable.Entry bestEntry = null;
+        int useAsc = asc;
         for (String id : options) {
-            BenchmarkTable.Entry entry = table.get(id, act, asc);
+            BenchmarkTable.Entry entry = table.get(id, act, useAsc);
             if (entry == null) {
                 continue;
             }
@@ -99,14 +100,41 @@ public final class TableOracle implements VentureOracle {
                 bestEntry = entry;
             }
         }
+        // 2.0.3 (player report: "战士也没有实测，只剩玩家建议"): the tables are measured at
+        // ascension 20 only. Borrow that row for another ascension, LABELLED and demoted to L1A so
+        // auto-pick never acts on a different difficulty's sample.
+        boolean borrowed = false;
+        if (covered != options.size() && asc != 20) {
+            useAsc = 20;
+            covered = 0;
+            best = null;
+            bestScore = Double.NEGATIVE_INFINITY;
+            bestEntry = null;
+            for (String id : options) {
+                BenchmarkTable.Entry entry = table.get(id, act, useAsc);
+                if (entry == null) {
+                    continue;
+                }
+                ++covered;
+                double score = entry.preferenceScore();
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = id;
+                    bestEntry = entry;
+                }
+            }
+            borrowed = true;
+        }
         if (best == null || covered != options.size()) {
             // Partial coverage is not evidence about the uncovered option.
             return Evaluation.unavailable();
         }
-        boolean strong = "L1b".equalsIgnoreCase(bestEntry.tier);
+        boolean strong = !borrowed && "L1b".equalsIgnoreCase(bestEntry.tier);
         int confidence = strong ? 80 : 65;
+        String where = "act " + act + " · 进阶" + useAsc
+                + (borrowed ? "（本局进阶" + asc + "）" : "");
         return Evaluation.prefer(best, confidence,
-                "沙盒基准 act " + act + "：" + bestEntry.wins + "/" + bestEntry.fights + " 胜，HP "
+                "沙盒基准 " + where + "：" + bestEntry.wins + "/" + bestEntry.fights + " 胜，HP "
                         + BenchmarkTable.format(bestEntry.hpDelta) + "±"
                         + BenchmarkTable.format(bestEntry.hpCi),
                 strong ? VentureAdvisor.Tier.L1B : VentureAdvisor.Tier.L1A);

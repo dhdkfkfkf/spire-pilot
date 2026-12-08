@@ -45,6 +45,16 @@ public final class VentureFusion {
         if (evaluation.preferred == null) {
             return visible;
         }
+        // CompositeOracle appends the player-pick signal to the table reason. Split it back out so
+        // the band can show 实测 / 玩家 / 经验 as three separate bullets (2.0.3).
+        String benchReason = evaluation.reason == null ? "" : evaluation.reason;
+        String playerLine = "";
+        int playerAt = benchReason.indexOf("\n● 玩家：");
+        if (playerAt >= 0) {
+            playerLine = benchReason.substring(playerAt + 1);
+            benchReason = benchReason.substring(0, playerAt);
+        }
+        String playerSuffix = playerLine.isEmpty() ? "" : "\n● " + playerLine;
         // A. Evidence-first (2.0.1): when OUR table is L1B/L2, it outranks the rarity/raw-number
         // heuristic instead of merely breaking ties. A visible WARN is still respected -- that is a
         // safety flag, not a preference -- but a confident heuristic pick no longer overrides
@@ -57,13 +67,16 @@ public final class VentureFusion {
                 // The fused card name must lead the reason: the old text said "拿 实测更优：..."
                 // without ever naming the card (user screenshot).
                 String why = "\n● 实测：拿 " + picked.name + (picked.upgraded ? "+" : "")
-                        + "（" + evaluation.reason + "）";
-                if (visible.choice != null && !picked.cardID.equals(visible.choice.cardID)) {
-                    why += "\n● 经验：拿 " + visible.choice.name
-                            + "（" + visible.reason + "）";
+                        + "（" + benchReason + "）";
+                if (!playerLine.isEmpty()) {
+                    why += "\n● " + playerLine;
+                }
+                if (visible.choice != null) {
+                    boolean same = picked.cardID.equals(visible.choice.cardID);
+                    why += "\n● 经验：" + (same ? "也拿 " : "拿 ") + visible.choice.name
+                            + (visible.choice.upgraded ? "+" : "") + "（" + visible.reason + "）";
                 } else if (visible.reason != null && !visible.reason.isEmpty()) {
-                    why += "\n● 经验：" + (visible.choice == null ? "无法区分（" : "拿 "
-                            + visible.choice.name + "（") + visible.reason + "）";
+                    why += "\n● 经验：" + visible.reason;
                 }
                 return card(visible, picked, VentureAdvisor.Verdict.PREFER, why,
                         Math.max(visible.confidence, evaluation.confidence),
@@ -78,14 +91,21 @@ public final class VentureFusion {
                 && evaluation.reason != null
                 && evaluation.reason.contains("玩家选取率")
                 && evaluation.confidence >= 60;
+        String benchWord = evaluation.tier == VentureAdvisor.Tier.L1A
+                ? "实测（小样本）" : "实测";
         if (external && visible.verdict != VentureAdvisor.Verdict.WARN) {
             AbstractCard picked = find(options, evaluation.preferred);
             if (picked != null) {
                 String why = "\n● 玩家：拿 " + picked.name + (picked.upgraded ? "+" : "")
                         + "（玩家数据更推荐：" + evaluation.reason + "）";
-                if (visible.choice != null && !picked.cardID.equals(visible.choice.cardID)) {
-                    why += "\n● 经验：拿 " + visible.choice.name
-                            + "（" + visible.reason + "）";
+                if (visible.choice != null) {
+                    // 2.0.3 (player report): the experience line vanished whenever the player-data
+                    // pick happened to agree with the heuristic. Keep it visible and say "也拿".
+                    boolean same = picked.cardID.equals(visible.choice.cardID);
+                    why += "\n● 经验：" + (same ? "也拿 " : "拿 ") + visible.choice.name
+                            + (visible.choice.upgraded ? "+" : "") + "（" + visible.reason + "）";
+                } else if (visible.reason != null && !visible.reason.isEmpty()) {
+                    why += "\n● 经验：" + visible.reason;
                 }
                 return card(visible, picked, VentureAdvisor.Verdict.PREFER, why,
                         Math.max(visible.confidence, evaluation.confidence),
@@ -98,16 +118,17 @@ public final class VentureFusion {
                 return visible;
             }
             return card(visible, picked, VentureAdvisor.Verdict.PREFER,
-                    "\n● 经验：无法区分（" + visible.reason + "）"
-                            + "\n● 预读：拿 " + picked.name + (picked.upgraded ? "+" : "")
-                            + "（" + evaluation.reason + "）",
+                    "\n● " + benchWord + "：拿 " + picked.name
+                            + (picked.upgraded ? "+" : "")
+                            + "（" + benchReason + "）" + playerSuffix
+                            + "\n● 经验：无法区分（" + visible.reason + "）",
                     Math.max(visible.confidence, evaluation.confidence),
                     VentureAdvisor.InfoSet.VISIBLE_ORACLE, evaluation.tier);
         }
         if (visible.choice != null && evaluation.preferred.equals(visible.choice.cardID)) {
             return card(visible, visible.choice, visible.verdict,
-                    "\n● 经验：拿 " + visible.choice.name + "（" + visible.reason + "）"
-                            + "\n● 预读：确认（" + evaluation.reason + "）",
+                    "\n● " + benchWord + "：确认（" + benchReason + "）" + playerSuffix
+                            + "\n● 经验：拿 " + visible.choice.name + "（" + visible.reason + "）",
                     Math.max(visible.confidence, evaluation.confidence),
                     VentureAdvisor.InfoSet.VISIBLE_ORACLE,
                     maxTier(visible.tier, evaluation.tier));
@@ -115,11 +136,13 @@ public final class VentureFusion {
         // Disagreement: a large visible margin becomes a warning, a small one loses the pick.
         if (visible.confidence >= LARGE_MARGIN) {
             return card(visible, visible.choice, VentureAdvisor.Verdict.WARN,
-                    "可见建议与预读不一致：" + evaluation.reason, visible.confidence,
+                    "可见建议与" + benchWord + "不一致：" + benchReason + playerSuffix,
+                    visible.confidence,
                     VentureAdvisor.InfoSet.VISIBLE_ORACLE, evaluation.tier);
         }
         return card(visible, null, VentureAdvisor.Verdict.INDISTINGUISHABLE,
-                "可见与预读不一致：" + evaluation.reason, Math.max(visible.confidence, 50),
+                "可见与" + benchWord + "不一致：" + benchReason + playerSuffix,
+                Math.max(visible.confidence, 50),
                 VentureAdvisor.InfoSet.VISIBLE_ORACLE, evaluation.tier);
     }
 

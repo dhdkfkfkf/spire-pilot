@@ -9957,10 +9957,14 @@ public final class Probe {
                                 && t.acts().contains(3);
                         boolean rows = t.get(c[1], 1, 20) != null && t.get(c[1], 2, 20) != null
                                 && t.get(c[1], 3, 20) != null;
+                        boolean l1bAll = rows
+                                && "L1b".equals(t.get(c[1], 1, 20).tier)
+                                && "L1b".equals(t.get(c[1], 2, 20).tier)
+                                && "L1b".equals(t.get(c[1], 3, 20).tier);
                         Log.info("  S378 " + c[0] + ": rows=" + t.size() + " acts=" + t.acts()
-                                + " " + c[1] + "=" + rows + " l1b=" + t.hasTier("L1b"));
-                        Probe.check(acts && rows && t.hasTier("L1b"),
-                                "S378 " + c[0] + " covers acts 1-3 with measured rows", "");
+                                + " " + c[1] + "=" + rows + " l1b=" + l1bAll);
+                        Probe.check(acts && rows && l1bAll,
+                                "S378 " + c[0] + " covers acts 1-3 with L1b rows", "");
                     }
                     spirepilot.venture.TableOracle oracle =
                             spirepilot.venture.TableOracle.loadDefault();
@@ -9969,6 +9973,25 @@ public final class Probe {
                                     "act=2,asc=20");
                     Probe.check(act2.available && "Bludgeon".equals(act2.preferred),
                             "S378 the runtime oracle answers a covered act-2 card", "");
+                    // The player report "Watcher act-1 reward shows no 实测": the table is asc-20
+                    // only, so pin the exact three cards and the ascension boundary.
+                    spirepilot.venture.bench.BenchmarkTable purple =
+                            spirepilot.venture.bench.BenchmarkTable.loadResource(
+                                    "/spirepilot-bench-purple.tsv");
+                    spirepilot.venture.TableOracle po = new spirepilot.venture.TableOracle(purple);
+                    spirepilot.venture.VentureOracle.Evaluation w20 = po.evaluate("card_reward",
+                            Arrays.asList("JustLucky", "Crescendo", "Perseverance"),
+                            "act=1,asc=20");
+                    spirepilot.venture.VentureOracle.Evaluation w5 = po.evaluate("card_reward",
+                            Arrays.asList("JustLucky", "Crescendo", "Perseverance"),
+                            "act=1,asc=5");
+                    Log.info("  S378 watcher act1: asc20=" + w20.available + "/" + w20.tier
+                            + " asc5=" + w5.available + "/" + w5.tier);
+                    Probe.check(w20.available,
+                            "S378 the Watcher act-1 reward is covered at asc 20", "");
+                    Probe.check(w5.available
+                                    && w5.tier == spirepilot.venture.VentureAdvisor.Tier.L1A,
+                            "S378 another ascension borrows the A20 row as L1A, never L1B", "");
                 } catch (Throwable t) {
                     Probe.check(false, "S378 ran without throwing", String.valueOf(t));
                 }
