@@ -10443,26 +10443,32 @@ public final class Probe {
                     boolean six80 = spirepilot.search.PotionTieredSession.safeEndForTest(6, 80);
                     boolean nine80 = spirepilot.search.PotionTieredSession.safeEndForTest(9, 80);
                     boolean eleven80 = spirepilot.search.PotionTieredSession.safeEndForTest(11, 80);
+                    boolean fourteen80 = spirepilot.search.PotionTieredSession
+                            .safeEndForTest(14, 80);
                     boolean twenty80 = spirepilot.search.PotionTieredSession.safeEndForTest(20, 80);
                     boolean sixVsNine = spirepilot.search.PotionTieredSession
                             .safetyWorthForTest(6, 9, 9, 80);
                     boolean sixVsFifteen = spirepilot.search.PotionTieredSession
                             .safetyWorthForTest(6, 15, 9, 80);
+                    boolean sixVsEighteen = spirepilot.search.PotionTieredSession
+                            .safetyWorthForTest(6, 18, 9, 80);
                     boolean sixVsTwenty = spirepilot.search.PotionTieredSession
                             .safetyWorthForTest(6, 20, 9, 80);
                     boolean safeTie = spirepilot.search.PotionTieredSession
                             .safetyWorthForTest(13, 14, 0, 80);
                     Log.info("  S369: floor80=" + floor80 + " floor200=" + floor200
                             + " six=" + six80 + " nine=" + nine80 + " eleven=" + eleven80
-                            + " twenty=" + twenty80
+                            + " fourteen=" + fourteen80 + " twenty=" + twenty80
                             + " 9=" + sixVsNine + " 15=" + sixVsFifteen
-                            + " 20=" + sixVsTwenty + " safeTie=" + safeTie);
-                    Probe.check(floor80 == 20 && floor200 == 50,
-                            "S369 the risk zone is max(12, maxHp/4)", "");
-                    Probe.check(!six80 && !nine80 && !eleven80 && twenty80,
-                            "S369 6/9/11 are risky, 20 clears the zone", "");
-                    Probe.check(!sixVsNine && sixVsFifteen && sixVsTwenty && !safeTie,
-                            "S369 a potion is used only when the HP gain covers its price", "");
+                            + " 18=" + sixVsEighteen + " 20=" + sixVsTwenty
+                            + " safeTie=" + safeTie);
+                    Probe.check(floor80 == 20 && floor200 == 20,
+                            "S369 the trigger is min(80% maxHp, 20)", "");
+                    Probe.check(!six80 && !nine80 && !eleven80 && !fourteen80 && twenty80,
+                            "S369 6/9/11/14 are risky, 20 clears the trigger", "");
+                    Probe.check(!sixVsNine && !sixVsFifteen && sixVsEighteen && sixVsTwenty
+                                    && !safeTie,
+                            "S369 a potion needs 15% maxHp or 8 HP of gain", "");
                 } catch (Throwable t) {
                     Probe.check(false, "S369 ran without throwing", String.valueOf(t));
                 }

@@ -57,6 +57,13 @@ public final class PotionTieredSession {
     private final int usablePotions;
     private final int beltSlots;
 
+    /** A no-potion line is "risky" below this share of max HP AND below the flat cap. */
+    static final double SAFETY_TRIGGER_PCT = 0.80;
+    static final int SAFETY_TRIGGER_FLAT = 20;
+    /** The safer potion line must gain this share of max HP AND this many HP. */
+    static final double SAFETY_GAIN_PCT = 0.15;
+    static final int SAFETY_GAIN_FLAT = 8;
+
     private final World root;
     /** Beams narrow -> wide, the same ladder the untiered portfolio runs. */
     private final int[] ladder;
@@ -175,7 +182,7 @@ public final class PotionTieredSession {
             return new double[]{1.0};
         }
         boolean lowHp = this.rootHp > 0 && this.rootMaxHp > 0
-                && this.rootHp < comfortHp();
+                && this.rootHp < triggerHp();
         double first = lowHp ? 0.20 : 0.40;
         double rest = 1.0 - first;
         double[] out = new double[k + 1];
@@ -191,9 +198,19 @@ public final class PotionTieredSession {
         return out;
     }
 
-    /** End HP below this is "risky"; the comparison covers 9/10/11, not only 6. */
-    private int comfortHp() {
-        return Math.max(12, this.rootMaxHp / 4);
+    /**
+     * Risk trigger: below 80% max HP AND below 20 HP. 13/14 are included; 20 is not. A high-HP
+     * character does not compare 60/200 just because it is under 80%.
+     */
+    private int triggerHp() {
+        return Math.min((int) Math.floor(this.rootMaxHp * SAFETY_TRIGGER_PCT),
+                SAFETY_TRIGGER_FLAT);
+    }
+
+    /** The safer line must gain at least 15% max HP AND 8 HP (and cover the extra potion price). */
+    private int requiredGain(int extraPotionHp) {
+        return Math.max(SAFETY_GAIN_FLAT,
+                Math.max((int) Math.ceil(this.rootMaxHp * SAFETY_GAIN_PCT), extraPotionHp));
     }
 
     /**
@@ -454,26 +471,27 @@ public final class PotionTieredSession {
      * crosses the floor and the other does not, the safer one wins before the potion price is
      * compared. The floor is max(8, maxHp/6) -- roughly 17% of max HP, never less than 8.
      */
-    /** Gate seam: end HP below this is a risk worth comparing potion lines for. */
+    /** Gate seam: the risk trigger is min(floor(80% maxHp), 20). */
     public static int safetyFloorForTest(int maxHp) {
-        return Math.max(12, maxHp / 4);
+        return Math.min((int) Math.floor(maxHp * SAFETY_TRIGGER_PCT), SAFETY_TRIGGER_FLAT);
     }
 
-    /** Gate seam: does a winning line ending at {@code endHp} reach the comfort zone? */
+    /** Gate seam: does a line ending at {@code endHp} reach the safe zone? */
     public static boolean safeEndForTest(int endHp, int maxHp) {
         return endHp >= safetyFloorForTest(maxHp);
     }
 
     /**
-     * Gate seam: is a potion honestly worth it? The safer line must gain at least its extra potion
-     * cost and at least 8 HP, not merely +1. Applied to 9/10/11 as well, not only 6.
+     * Gate seam: the safer line must gain max(15% maxHp, 8 HP, extra potion price). A marginal
+     * +1..+11 (at 80 max HP) does not burn a potion.
      */
     public static boolean safetyWorthForTest(int endLow, int endHigh, int extraPotionHp,
                                              int maxHp) {
         if (endHigh <= endLow) {
             return false;
         }
-        int need = Math.max(8, Math.max(0, extraPotionHp));
+        int need = Math.max(SAFETY_GAIN_FLAT,
+                Math.max((int) Math.ceil(maxHp * SAFETY_GAIN_PCT), Math.max(0, extraPotionHp)));
         return endHigh - endLow >= need;
     }
 
@@ -487,34 +505,32 @@ public final class PotionTieredSession {
                 && !a.lineFinished && !b.lineFinished
                 && a.predictedTurns == b.predictedTurns;
         if ((fullWin || sameHorizon) && this.rootHp > 0 && this.rootMaxHp > 0) {
-            int comfort = Math.max(12, this.rootMaxHp / 4);
+            int trigger = triggerHp();
             int endA = (a.startHp > 0 ? a.startHp : this.rootHp) - a.hpLoss + a.postHeal;
             int endB = (b.startHp > 0 ? b.startHp : this.rootHp) - b.hpLoss + b.postHeal;
-            boolean safeA = endA >= comfort;
-            boolean safeB = endB >= comfort;
-            // Cost-benefit, not "any line with more HP wins" (user: a potion at 8 HP felt dumb).
-            // 9/10/11 are compared too -- the risk zone is max(12, maxHp/4), not the old 8/6 floor.
-            // When either line is in that zone, the safer one is chosen only if it buys at least
-            // its extra potion's HP price and at least 8 ending HP. A marginal +1..+7 no longer
-            // burns a potion; the normal net-HP comparison (which charges the potion) decides.
+            boolean safeA = endA >= trigger;
+            boolean safeB = endB >= trigger;
+            // Cost-benefit. Trigger: below 80% max HP AND below 20 (so 13/14 are compared, 20 is
+            // not). Worth it: the gain must be at least 15% max HP, at least 8, and at least the
+            // extra potion's HP price. A marginal +1..+11 at 80 max HP does not burn a potion.
             if ((!safeA || !safeB) && endA != endB) {
                 boolean aHigher = endA > endB;
                 int lowEnd = aHigher ? endB : endA;
                 int highEnd = aHigher ? endA : endB;
                 int extra = Math.max(0, (aHigher ? a.potionHpSpent : b.potionHpSpent)
                         - (aHigher ? b.potionHpSpent : a.potionHpSpent));
-                int need = Math.max(8, extra);
+                int need = requiredGain(extra);
                 if (highEnd - lowEnd >= need) {
                     Log.info("potion safety worth it: prefer " + (aHigher ? a : b).potionsUsed
                             + " potion(s), endHp=" + highEnd + " over potions="
                             + (aHigher ? b : a).potionsUsed + " endHp=" + lowEnd
                             + " (gain " + (highEnd - lowEnd) + " >= " + need
-                            + ", comfort " + comfort + ")");
+                            + ", trigger " + trigger + ")");
                     return aHigher;
                 }
                 Log.info("potion safety not worth it: gain " + (highEnd - lowEnd)
                         + " < " + need + " (endHp=" + lowEnd + " -> " + highEnd
-                        + ", comfort " + comfort + ")");
+                        + ", trigger " + trigger + ")");
             }
         }
         if (Solver.better(a, b)) {
