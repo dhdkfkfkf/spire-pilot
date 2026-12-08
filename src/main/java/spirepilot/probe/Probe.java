@@ -10441,6 +10441,8 @@ public final class Probe {
                     int floor80 = spirepilot.search.PotionTieredSession.safetyFloorForTest(80);
                     int floor200 = spirepilot.search.PotionTieredSession.safetyFloorForTest(200);
                     boolean six80 = spirepilot.search.PotionTieredSession.safeEndForTest(6, 80);
+                    boolean nine80 = spirepilot.search.PotionTieredSession.safeEndForTest(9, 80);
+                    boolean eleven80 = spirepilot.search.PotionTieredSession.safeEndForTest(11, 80);
                     boolean twenty80 = spirepilot.search.PotionTieredSession.safeEndForTest(20, 80);
                     boolean sixVsNine = spirepilot.search.PotionTieredSession
                             .safetyWorthForTest(6, 9, 9, 80);
@@ -10451,13 +10453,14 @@ public final class Probe {
                     boolean safeTie = spirepilot.search.PotionTieredSession
                             .safetyWorthForTest(13, 14, 0, 80);
                     Log.info("  S369: floor80=" + floor80 + " floor200=" + floor200
-                            + " six=" + six80 + " twenty=" + twenty80
+                            + " six=" + six80 + " nine=" + nine80 + " eleven=" + eleven80
+                            + " twenty=" + twenty80
                             + " 9=" + sixVsNine + " 15=" + sixVsFifteen
                             + " 20=" + sixVsTwenty + " safeTie=" + safeTie);
-                    Probe.check(floor80 == 13 && floor200 == 33,
-                            "S369 the safety floor is max(8, maxHp/6)", "");
-                    Probe.check(!six80 && twenty80,
-                            "S369 a 6-HP win is unsafe, a 20-HP win clears the floor", "");
+                    Probe.check(floor80 == 20 && floor200 == 50,
+                            "S369 the risk zone is max(12, maxHp/4)", "");
+                    Probe.check(!six80 && !nine80 && !eleven80 && twenty80,
+                            "S369 6/9/11 are risky, 20 clears the zone", "");
                     Probe.check(!sixVsNine && sixVsFifteen && sixVsTwenty && !safeTie,
                             "S369 a potion is used only when the HP gain covers its price", "");
                 } catch (Throwable t) {
