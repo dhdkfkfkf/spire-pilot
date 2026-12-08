@@ -59,14 +59,18 @@ public final class MetricsOracle implements VentureOracle {
         double bestRate = Double.NEGATIVE_INFINITY;
         double secondRate = Double.NEGATIVE_INFINITY;
         long samples = 0;
+        int covered = 0;
         for (String id : options) {
             MetricsBridge.Stat stat = lookup.stat(id, false);
             if (stat == null) {
                 stat = lookup.stat(id, true);
             }
             if (stat == null) {
-                return Evaluation.unavailable();
+                // 2.0.4 (player report, 字修): one card without a community sample used to hide
+                // the whole player line. Compare the cards that DO have data and say so.
+                continue;
             }
+            ++covered;
             if (stat.pickRatePct > bestRate) {
                 second = best;
                 secondRate = bestRate;
@@ -78,16 +82,18 @@ public final class MetricsOracle implements VentureOracle {
                 secondRate = stat.pickRatePct;
             }
         }
-        if (best == null || second == null || bestRate - secondRate < MIN_MARGIN_PCT) {
+        if (best == null || second == null || covered < 2
+                || bestRate - secondRate < MIN_MARGIN_PCT) {
             return Evaluation.unavailable();
         }
         // A 3-point gap is "can break a tie" (60); a 10+ point gap is a strong community consensus
         // and may override the heuristic (85). The tier stays L0: auto-pick does not use it.
         int confidence = (int) Math.max(55, Math.min(85,
                 50 + (bestRate - secondRate) * 1.2));
+        String partial = covered < options.size() ? "；部分牌无数据，只比较有数据的" : "";
         return Evaluation.prefer(best, confidence,
                 "拿 " + cardLabel(best) + "（玩家选取率 " + fmt(bestRate) + "%，"
-                        + compact(samples) + " 次选牌）",
+                        + compact(samples) + " 次选牌" + partial + "）",
                 VentureAdvisor.Tier.L0);
     }
 

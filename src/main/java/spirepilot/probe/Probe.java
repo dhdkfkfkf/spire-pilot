@@ -10377,6 +10377,35 @@ public final class Probe {
                                             return true;
                                         }
                                     });
+                    // 2.0.4 (player report, 字修): one card without a sample must not hide the
+                    // player line; compare the covered cards and label the gap.
+                    final java.util.Map<String, spirepilot.venture.MetricsBridge.Stat> partialRates =
+                            new java.util.HashMap<String, spirepilot.venture.MetricsBridge.Stat>();
+                    partialRates.put("A", new spirepilot.venture.MetricsBridge.Stat(55, 5000, 120));
+                    partialRates.put("B", new spirepilot.venture.MetricsBridge.Stat(30, 5000, 120));
+                    spirepilot.venture.MetricsOracle partial =
+                            new spirepilot.venture.MetricsOracle(
+                                    new spirepilot.venture.MetricsOracle.Lookup() {
+                                        @Override
+                                        public spirepilot.venture.MetricsBridge.Stat stat(
+                                                String id, boolean up) {
+                                            return partialRates.get(id);
+                                        }
+
+                                        @Override
+                                        public boolean available() {
+                                            return true;
+                                        }
+                                    });
+                    spirepilot.venture.VentureOracle.Evaluation partialEval =
+                            partial.evaluate("card_reward", Arrays.asList("A", "B", "C"), "");
+                    spirepilot.venture.VentureOracle.Evaluation oneEval =
+                            partial.evaluate("card_reward", Arrays.asList("A", "C"), "");
+                    Probe.check(partialEval.available && "A".equals(partialEval.preferred)
+                                    && partialEval.reason.contains("部分牌无数据"),
+                            "S367 a missing sample does not hide the covered comparison", "");
+                    Probe.check(!oneEval.available,
+                            "S367 one covered card has nothing to compare against", "");
                     spirepilot.venture.VentureOracle tableFirst =
                             new spirepilot.venture.VentureOracle() {
                                 @Override

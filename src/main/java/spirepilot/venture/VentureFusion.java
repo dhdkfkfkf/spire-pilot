@@ -127,8 +127,12 @@ public final class VentureFusion {
         }
         if (visible.choice != null && evaluation.preferred.equals(visible.choice.cardID)) {
             return card(visible, visible.choice, visible.verdict,
-                    "\n● " + benchWord + "：确认（" + benchReason + "）" + playerSuffix
-                            + "\n● 经验：拿 " + visible.choice.name + "（" + visible.reason + "）",
+                    "\n● " + benchWord + "：拿 " + visible.choice.name
+                            + (visible.choice.upgraded ? "+" : "")
+                            + "（" + benchReason + "）" + playerSuffix
+                            + "\n● 经验：也拿 " + visible.choice.name
+                            + (visible.choice.upgraded ? "+" : "")
+                            + "（" + visible.reason + "）",
                     Math.max(visible.confidence, evaluation.confidence),
                     VentureAdvisor.InfoSet.VISIBLE_ORACLE,
                     maxTier(visible.tier, evaluation.tier));
