@@ -10442,22 +10442,24 @@ public final class Probe {
                     int floor200 = spirepilot.search.PotionTieredSession.safetyFloorForTest(200);
                     boolean six80 = spirepilot.search.PotionTieredSession.safeEndForTest(6, 80);
                     boolean twenty80 = spirepilot.search.PotionTieredSession.safeEndForTest(20, 80);
-                    boolean sixVsEleven = spirepilot.search.PotionTieredSession
-                            .preferSaferEndForTest(11, 6, 80);
+                    boolean sixVsNine = spirepilot.search.PotionTieredSession
+                            .safetyWorthForTest(6, 9, 9, 80);
+                    boolean sixVsFifteen = spirepilot.search.PotionTieredSession
+                            .safetyWorthForTest(6, 15, 9, 80);
                     boolean sixVsTwenty = spirepilot.search.PotionTieredSession
-                            .preferSaferEndForTest(20, 6, 80);
+                            .safetyWorthForTest(6, 20, 9, 80);
                     boolean safeTie = spirepilot.search.PotionTieredSession
-                            .preferSaferEndForTest(14, 13, 80);
+                            .safetyWorthForTest(13, 14, 0, 80);
                     Log.info("  S369: floor80=" + floor80 + " floor200=" + floor200
                             + " six=" + six80 + " twenty=" + twenty80
-                            + " 11>6=" + sixVsEleven + " 20>6=" + sixVsTwenty
-                            + " safeTie=" + safeTie);
+                            + " 9=" + sixVsNine + " 15=" + sixVsFifteen
+                            + " 20=" + sixVsTwenty + " safeTie=" + safeTie);
                     Probe.check(floor80 == 13 && floor200 == 33,
                             "S369 the safety floor is max(8, maxHp/6)", "");
                     Probe.check(!six80 && twenty80,
                             "S369 a 6-HP win is unsafe, a 20-HP win clears the floor", "");
-                    Probe.check(sixVsEleven && sixVsTwenty && !safeTie,
-                            "S369 below the floor, more ending HP wins even with a potion", "");
+                    Probe.check(!sixVsNine && sixVsFifteen && sixVsTwenty && !safeTie,
+                            "S369 a potion is used only when the HP gain covers its price", "");
                 } catch (Throwable t) {
                     Probe.check(false, "S369 ran without throwing", String.valueOf(t));
                 }

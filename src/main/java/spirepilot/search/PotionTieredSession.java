@@ -448,15 +448,18 @@ public final class PotionTieredSession {
         return endHp >= safetyFloorForTest(maxHp);
     }
 
-    /** Gate seam: does the safety rule prefer endA over endB? False when it does not apply. */
-    public static boolean preferSaferEndForTest(int endA, int endB, int maxHp) {
-        int floor = safetyFloorForTest(maxHp);
-        boolean safeA = endA >= floor;
-        boolean safeB = endB >= floor;
-        if ((!safeA || !safeB) && endA != endB) {
-            return endA > endB;
+    /**
+     * Gate seam: is a potion honestly worth it? The safer line must gain at least its extra potion
+     * cost (or 8 HP / half the floor, whichever is larger), not merely +1 HP.
+     */
+    public static boolean safetyWorthForTest(int endLow, int endHigh, int extraPotionHp,
+                                             int maxHp) {
+        if (endHigh <= endLow) {
+            return false;
         }
-        return false;
+        int floor = safetyFloorForTest(maxHp);
+        int need = Math.max(8, Math.max(Math.max(0, extraPotionHp), floor / 2));
+        return endHigh - endLow >= need;
     }
 
     private boolean better(Solver.Result a, Solver.Result b) {
@@ -467,16 +470,27 @@ public final class PotionTieredSession {
             int endB = (b.startHp > 0 ? b.startHp : this.rootHp) - b.hpLoss + b.postHeal;
             boolean safeA = endA >= floor;
             boolean safeB = endB >= floor;
-            // If either winning line is under the floor, the one that ends with more HP wins even
-            // when it spends a potion. Crossing the floor is the common case, but a one-potion line
-            // that ends at 11 HP must also beat a no-potion line that ends at 6.
+            // Cost-benefit, not "any line with more HP wins" (user: a potion at 8 HP felt dumb).
+            // When either line is under the floor, the safer one is chosen only if it buys enough
+            // ending HP for the extra potion: at least the potion's own HP price, or 8 / half the
+            // floor, whichever is larger. A marginal +1 HP no longer burns a potion; the normal
+            // net-HP comparison (which charges the potion) decides instead.
             if ((!safeA || !safeB) && endA != endB) {
-                boolean pickA = endA > endB;
-                Log.info("potion safety floor: prefer " + (pickA ? a : b).potionsUsed
-                        + " potion(s), endHp=" + (pickA ? endA : endB) + "/" + floor
-                        + " over potions=" + (pickA ? b : a).potionsUsed
-                        + " endHp=" + (pickA ? endB : endA));
-                return pickA;
+                boolean aHigher = endA > endB;
+                int lowEnd = aHigher ? endB : endA;
+                int highEnd = aHigher ? endA : endB;
+                int extra = Math.max(0, (aHigher ? a.potionHpSpent : b.potionHpSpent)
+                        - (aHigher ? b.potionHpSpent : a.potionHpSpent));
+                int need = Math.max(8, Math.max(extra, floor / 2));
+                if (highEnd - lowEnd >= need) {
+                    Log.info("potion safety worth it: prefer " + (aHigher ? a : b).potionsUsed
+                            + " potion(s), endHp=" + highEnd + " over potions="
+                            + (aHigher ? b : a).potionsUsed + " endHp=" + lowEnd
+                            + " (gain " + (highEnd - lowEnd) + " >= " + need + ")");
+                    return aHigher;
+                }
+                Log.info("potion safety not worth it: gain " + (highEnd - lowEnd)
+                        + " < " + need + " (endHp=" + lowEnd + " -> " + highEnd + ")");
             }
         }
         if (Solver.better(a, b)) {
