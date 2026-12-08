@@ -3246,6 +3246,10 @@ public final class Gameplay {
         }
         // 2.0.1 (user): "开了自动取牌也不生效" -- say WHY it did not fire, in the same band.
         ventureHintText += Gameplay.autoPickStatus(decision);
+        String boss = spirepilot.venture.RunPeek.bossText();
+        if (!boss.isEmpty()) {
+            ventureHintText += "；" + boss;
+        }
         return ventureHintText;
     }
 
@@ -3343,8 +3347,16 @@ public final class Gameplay {
             String pick = decision.choice == null ? "" : decision.choice.kind + "，";
             ventureMapText = "副驾驶建议：" + pick + decision.reason + suffix;
         } else {
+            String peek = spirepilot.venture.RunPeek.forNodeKind(decision.choice.kind);
+            String boss = spirepilot.venture.RunPeek.bossText();
+            if (!peek.isEmpty() && !boss.isEmpty() && !"Boss".equals(decision.choice.kind)) {
+                peek += "；" + boss;
+            } else if (peek.isEmpty()) {
+                peek = boss;
+            }
+            String peekPart = peek.isEmpty() ? "" : "；" + peek;
             ventureMapText = "副驾驶建议：走" + decision.choice.kind + "（地图上已高亮；"
-                    + decision.reason + suffix + "）";
+                    + decision.reason + suffix + peekPart + "）";
             try {
                 java.util.List<com.megacrit.cardcrawl.map.MapRoomNode> row =
                         AbstractDungeon.map.get(decision.choice.row);
@@ -3424,6 +3436,12 @@ public final class Gameplay {
                 ventureFireText = "副驾驶建议：无法区分（" + d.reason + "；经验判断）";
             } else {
                 ventureFireText = "副驾驶建议：" + d.choice + "（" + d.reason + "；经验判断）";
+            }
+            if (!ventureFireText.isEmpty()) {
+                String boss = spirepilot.venture.RunPeek.bossText();
+                if (!boss.isEmpty()) {
+                    ventureFireText += "；" + boss;
+                }
             }
             ventureFireRoom = room;
             ventureFireHp = hp;

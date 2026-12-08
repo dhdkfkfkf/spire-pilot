@@ -10633,6 +10633,37 @@ public final class Probe {
             }
         });
 
+        Probe.core("S373 2.0.1: the encounter peek is optional, localized, and never throws",
+                new Runnable(){
+            @Override
+            public void run() {
+                java.util.ArrayList<String> saved = AbstractDungeon.monsterList;
+                try {
+                    AbstractDungeon.monsterList = new java.util.ArrayList<String>(
+                            Arrays.asList("Jaw Worm"));
+                    String normal = spirepilot.venture.RunPeek.forNodeKind("普通");
+                    Log.info("  S373 list=" + AbstractDungeon.monsterList
+                            + " size=" + AbstractDungeon.monsterList.size());
+                    String rest = spirepilot.venture.RunPeek.forNodeKind("休息");
+                    String boss = spirepilot.venture.RunPeek.bossText();
+                    Log.info("  S373: normal='" + normal + "' rest='" + rest
+                            + "' boss='" + boss + "'");
+                    Probe.check(rest.isEmpty(),
+                            "S373 a non-combat node has no encounter preview", "");
+                    Probe.check(boss.isEmpty() || boss.startsWith("本幕 Boss："),
+                            "S373 a boss preview carries the localized label", boss);
+                    Probe.check(normal.startsWith("下一场普通：")
+                                    && normal.length() > "下一场普通：".length()
+                                    && !normal.contains("com.megacrit"),
+                            "S373 a normal preview names the next encounter, not a class", normal);
+                } catch (Throwable t) {
+                    Probe.check(false, "S373 ran without throwing", String.valueOf(t));
+                } finally {
+                    AbstractDungeon.monsterList = saved;
+                }
+            }
+        });
+
         Probe.core("S356 A4: the map hint reads only the visible next nodes and the HP/gold economy",
                 new Runnable(){
             @Override
