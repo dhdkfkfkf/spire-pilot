@@ -111,9 +111,28 @@ public final class PotionTieredSession {
     /** P7b: the running cell's own time budget / node cap (0 = uncapped), for the log and hint. */
     private long cellBudgetMs;
     private int cellNodesCap;
+    /** HP at the time the session started, for the "do not win at 6 HP" safety floor. */
+    private final int rootHp;
+    private final int rootMaxHp;
 
     public PotionTieredSession(World world, int[] ladder, int layers, long budgetMs, int maxNodes) {
         this.root = world;
+        int hp = 0;
+        int maxHp = 0;
+        try {
+            world.install();
+            if (com.megacrit.cardcrawl.dungeons.AbstractDungeon.player != null) {
+                hp = com.megacrit.cardcrawl.dungeons.AbstractDungeon.player.currentHealth;
+                maxHp = com.megacrit.cardcrawl.dungeons.AbstractDungeon.player.maxHealth;
+            }
+        } catch (Throwable ignored) {
+            hp = 0;
+            maxHp = 0;
+        } finally {
+            world.uninstall();
+        }
+        this.rootHp = hp;
+        this.rootMaxHp = maxHp;
         this.ladder = ladder == null || ladder.length == 0 ? new int[]{10} : ladder.clone();
         this.layers = layers;
         this.budgetMs = Math.max(300L, budgetMs);
@@ -409,8 +428,57 @@ public final class PotionTieredSession {
         }
     }
 
-    /** Net HP first (the panel's ruler); on an exact tie, the line that drank fewer potions wins. */
-    private static boolean better(Solver.Result a, Solver.Result b) {
+    /**
+     * Net HP first (the panel's ruler); on an exact tie, the line that drank fewer potions wins.
+     *
+     * <p>2.0.1 (player report: "差点死 6 火，荆棘药居然不喝"): a win that ends under a safety floor
+     * is not treated as equal to a win that ends comfortably. The old order optimized net HP, so a
+     * potion-free line ending at 6 HP could beat a one-potion line ending at 20 HP once the potion's
+     * HP price was added. The sandbox is deterministic; live play is not. When one winning line
+     * crosses the floor and the other does not, the safer one wins before the potion price is
+     * compared. The floor is max(8, maxHp/6) -- roughly 17% of max HP, never less than 8.
+     */
+    /** Gate seam: the floor a winning line must reach before potion price is compared. */
+    public static int safetyFloorForTest(int maxHp) {
+        return Math.max(8, maxHp / 6);
+    }
+
+    /** Gate seam: does a winning line ending at {@code endHp} clear the floor? */
+    public static boolean safeEndForTest(int endHp, int maxHp) {
+        return endHp >= safetyFloorForTest(maxHp);
+    }
+
+    /** Gate seam: does the safety rule prefer endA over endB? False when it does not apply. */
+    public static boolean preferSaferEndForTest(int endA, int endB, int maxHp) {
+        int floor = safetyFloorForTest(maxHp);
+        boolean safeA = endA >= floor;
+        boolean safeB = endB >= floor;
+        if ((!safeA || !safeB) && endA != endB) {
+            return endA > endB;
+        }
+        return false;
+    }
+
+    private boolean better(Solver.Result a, Solver.Result b) {
+        if (a != null && b != null && a.win && b.win
+                && this.rootHp > 0 && this.rootMaxHp > 0) {
+            int floor = Math.max(8, this.rootMaxHp / 6);
+            int endA = (a.startHp > 0 ? a.startHp : this.rootHp) - a.hpLoss + a.postHeal;
+            int endB = (b.startHp > 0 ? b.startHp : this.rootHp) - b.hpLoss + b.postHeal;
+            boolean safeA = endA >= floor;
+            boolean safeB = endB >= floor;
+            // If either winning line is under the floor, the one that ends with more HP wins even
+            // when it spends a potion. Crossing the floor is the common case, but a one-potion line
+            // that ends at 11 HP must also beat a no-potion line that ends at 6.
+            if ((!safeA || !safeB) && endA != endB) {
+                boolean pickA = endA > endB;
+                Log.info("potion safety floor: prefer " + (pickA ? a : b).potionsUsed
+                        + " potion(s), endHp=" + (pickA ? endA : endB) + "/" + floor
+                        + " over potions=" + (pickA ? b : a).potionsUsed
+                        + " endHp=" + (pickA ? endB : endA));
+                return pickA;
+            }
+        }
         if (Solver.better(a, b)) {
             return true;
         }
@@ -425,6 +493,17 @@ public final class PotionTieredSession {
             return;
         }
         if (this.best != null) {
+            if (this.best.win && this.rootHp > 0 && this.rootMaxHp > 0
+                    && this.usablePotions > 0) {
+                int floor = Math.max(8, this.rootMaxHp / 6);
+                int end = (this.best.startHp > 0 ? this.best.startHp : this.rootHp)
+                        - this.best.hpLoss + this.best.postHeal;
+                if (end < floor) {
+                    Log.warn("safety floor: best win ends at " + end + " HP (< " + floor
+                            + ") potions=" + this.best.potionsUsed
+                            + "; no safer potion line was found");
+                }
+            }
             this.best.totalNodes = this.nodesDone;
             this.best.totalExpansions = this.expansionsDone;
             // m07509: use the same definition the panel reads, so the number in the result and the

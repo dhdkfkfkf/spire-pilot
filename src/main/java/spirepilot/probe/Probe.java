@@ -10430,6 +10430,40 @@ public final class Probe {
             }
         });
 
+        Probe.core("S369 2.0.1: a win at 6 HP is not equal to a safe win when a potion can help",
+                new Runnable(){
+            @Override
+            public void run() {
+                // Player report: the solver optimized net HP and left the player at 6 HP without
+                // drinking a defensive potion. The floor makes "comfortably alive" outrank a
+                // potion-free line that barely survives, before potion price is compared.
+                try {
+                    int floor80 = spirepilot.search.PotionTieredSession.safetyFloorForTest(80);
+                    int floor200 = spirepilot.search.PotionTieredSession.safetyFloorForTest(200);
+                    boolean six80 = spirepilot.search.PotionTieredSession.safeEndForTest(6, 80);
+                    boolean twenty80 = spirepilot.search.PotionTieredSession.safeEndForTest(20, 80);
+                    boolean sixVsEleven = spirepilot.search.PotionTieredSession
+                            .preferSaferEndForTest(11, 6, 80);
+                    boolean sixVsTwenty = spirepilot.search.PotionTieredSession
+                            .preferSaferEndForTest(20, 6, 80);
+                    boolean safeTie = spirepilot.search.PotionTieredSession
+                            .preferSaferEndForTest(14, 13, 80);
+                    Log.info("  S369: floor80=" + floor80 + " floor200=" + floor200
+                            + " six=" + six80 + " twenty=" + twenty80
+                            + " 11>6=" + sixVsEleven + " 20>6=" + sixVsTwenty
+                            + " safeTie=" + safeTie);
+                    Probe.check(floor80 == 13 && floor200 == 33,
+                            "S369 the safety floor is max(8, maxHp/6)", "");
+                    Probe.check(!six80 && twenty80,
+                            "S369 a 6-HP win is unsafe, a 20-HP win clears the floor", "");
+                    Probe.check(sixVsEleven && sixVsTwenty && !safeTie,
+                            "S369 below the floor, more ending HP wins even with a potion", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S369 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
         Probe.core("S356 A4: the map hint reads only the visible next nodes and the HP/gold economy",
                 new Runnable(){
             @Override
