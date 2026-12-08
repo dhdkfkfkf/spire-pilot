@@ -63,6 +63,26 @@ public final class VentureFusion {
                         VentureAdvisor.InfoSet.VISIBLE_ORACLE, evaluation.tier);
             }
         }
+        // A2 (2.0.1, user screenshot: Offering 79.9% vs Impervious 52.2%, advice picked the rare
+        // block card on raw numbers). A large, well-sampled community margin is a stronger prior
+        // than "rare skill + 30 block": it may override the heuristic, but it is still L0, so it
+        // cannot feed auto-pick. A visible WARN is respected.
+        boolean external = evaluation.tier == VentureAdvisor.Tier.L0
+                && evaluation.reason != null
+                && evaluation.reason.contains("玩家选取率")
+                && evaluation.confidence >= 60;
+        if (external && visible.verdict != VentureAdvisor.Verdict.WARN) {
+            AbstractCard picked = find(options, evaluation.preferred);
+            if (picked != null) {
+                String why = "玩家数据更推荐：" + evaluation.reason;
+                if (visible.choice != null && !picked.cardID.equals(visible.choice.cardID)) {
+                    why += "；经验判断更偏 " + visible.choice.name;
+                }
+                return card(visible, picked, VentureAdvisor.Verdict.PREFER, why,
+                        Math.max(visible.confidence, evaluation.confidence),
+                        VentureAdvisor.InfoSet.VISIBLE_ORACLE, VentureAdvisor.Tier.L0);
+            }
+        }
         if (visible.verdict == VentureAdvisor.Verdict.INDISTINGUISHABLE) {
             AbstractCard picked = find(options, evaluation.preferred);
             if (picked == null) {

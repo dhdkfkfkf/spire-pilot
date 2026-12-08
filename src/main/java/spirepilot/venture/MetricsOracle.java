@@ -81,8 +81,10 @@ public final class MetricsOracle implements VentureOracle {
         if (best == null || second == null || bestRate - secondRate < MIN_MARGIN_PCT) {
             return Evaluation.unavailable();
         }
-        int confidence = (int) Math.max(50, Math.min(75,
-                50 + (bestRate - secondRate) * 0.8));
+        // A 3-point gap is "can break a tie" (60); a 10+ point gap is a strong community consensus
+        // and may override the heuristic (85). The tier stays L0: auto-pick does not use it.
+        int confidence = (int) Math.max(55, Math.min(85,
+                50 + (bestRate - secondRate) * 1.2));
         return Evaluation.prefer(best, confidence,
                 "玩家选取率 " + fmt(bestRate) + "%（" + compact(samples) + " 次选牌）",
                 VentureAdvisor.Tier.L0);

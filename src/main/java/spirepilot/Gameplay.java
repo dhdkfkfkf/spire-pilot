@@ -234,6 +234,8 @@ public final class Gameplay {
     private static Object ventureHintGroup;
     private static int ventureHintDeck = -1;
     private static String ventureHintText = "";
+    /** How many offered cards had player stats when the cached hint was built; -1 = no mod. */
+    private static int ventureHintMetrics = -1;
     /** P3 auto-pick: one attempt per reward group, after the screen has been up for a beat. */
     private static final long AUTO_REWARD_DELAY_MS = 700L;
     private static Object autoRewardGroup;
@@ -2973,6 +2975,25 @@ public final class Gameplay {
         }
     }
 
+    /**
+     * STS Metrics fills its cache asynchronously when the reward opens. We must notice the moment
+     * the stats arrive for THIS offer; otherwise the cached "no metrics" advice would stay for the
+     * whole screen (the screenshot showed 79.9% Offering with advice that never saw it).
+     */
+    private static int metricsCovered(java.util.List<AbstractCard> group) {
+        if (!spirepilot.venture.MetricsBridge.available()) {
+            return -1;
+        }
+        int n = 0;
+        for (int i = 0; i < group.size(); ++i) {
+            AbstractCard c = group.get(i);
+            if (c != null && spirepilot.venture.MetricsBridge.stat(c.cardID, c.upgraded) != null) {
+                ++n;
+            }
+        }
+        return n;
+    }
+
     private static String cardRewardState(int deckSize) {
         return "hp=" + AbstractDungeon.player.currentHealth + "/"
                 + AbstractDungeon.player.maxHealth + ",gold=" + AbstractDungeon.player.gold
@@ -3109,7 +3130,9 @@ public final class Gameplay {
         }
         if (d.tier != spirepilot.venture.VentureAdvisor.Tier.L1B
                 && d.tier != spirepilot.venture.VentureAdvisor.Tier.L2) {
-            return "；自动：未触发（目前只有" + Gameplay.tierWords(d.tier) + "，暂不代拿）";
+            String word = d.reason != null && d.reason.contains("玩家选取率")
+                    ? "玩家数据" : Gameplay.tierWords(d.tier);
+            return "；自动：未触发（目前只有" + word + "，暂不代拿）";
         }
         if (d.infoSet != spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE_ORACLE) {
             return "；自动：未触发（没有实测参考）";
@@ -3152,7 +3175,9 @@ public final class Gameplay {
         }
         java.util.List<AbstractCard> group = AbstractDungeon.cardRewardScreen.rewardGroup;
         int deckSize = AbstractDungeon.player.masterDeck.group.size();
-        if (group == ventureHintGroup && deckSize == ventureHintDeck) {
+        int metrics = Gameplay.metricsCovered(group);
+        if (group == ventureHintGroup && deckSize == ventureHintDeck
+                && metrics == ventureHintMetrics) {
             return ventureHintText;
         }
         String state = Gameplay.cardRewardState(deckSize);
@@ -3160,6 +3185,7 @@ public final class Gameplay {
                 Gameplay.cardRewardDecision(group, state);
         ventureHintGroup = group;
         ventureHintDeck = deckSize;
+        ventureHintMetrics = metrics;
         StringBuilder options = new StringBuilder();
         for (AbstractCard c : group) {
             if (options.length() > 0) {
@@ -3183,9 +3209,12 @@ public final class Gameplay {
         spirepilot.venture.VentureCalibration.noteAdvice("card_reward",
                 decision == null || decision.choice == null ? null : decision.choice.cardID,
                 AbstractDungeon.actNum, AbstractDungeon.ascensionLevel);
-        String suffix = decision != null
-                && decision.infoSet == spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE_ORACLE
-                        ? "；有实测参考" : "；仅经验判断";
+        String suffix = decision != null && decision.reason != null
+                && decision.reason.contains("玩家选取率")
+                        ? "；含玩家选取率"
+                        : (decision != null
+                        && decision.infoSet == spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE_ORACLE
+                        ? "；有实测参考" : "；仅经验判断");
         if (decision == null || decision.verdict == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE) {
             ventureHintText = "";
         } else if (decision.verdict
@@ -3281,9 +3310,12 @@ public final class Gameplay {
                 decision == null ? "" : decision.basis,
                 decision == null ? "" : decision.unknowns,
                 state);
-        String suffix = decision != null
-                && decision.infoSet == spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE_ORACLE
-                        ? "；有实测参考" : "；仅经验判断";
+        String suffix = decision != null && decision.reason != null
+                && decision.reason.contains("玩家选取率")
+                        ? "；含玩家选取率"
+                        : (decision != null
+                        && decision.infoSet == spirepilot.venture.VentureAdvisor.InfoSet.VISIBLE_ORACLE
+                        ? "；有实测参考" : "；仅经验判断");
         ventureMapNode = null;
         if (decision == null || decision.verdict == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE) {
             ventureMapText = "";

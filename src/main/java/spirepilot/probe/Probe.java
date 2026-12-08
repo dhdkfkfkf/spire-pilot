@@ -10523,6 +10523,58 @@ public final class Probe {
             }
         });
 
+        Probe.core("S371 2.0.1: a strong player-pick margin can override the raw-number heuristic",
+                new Runnable(){
+            @Override
+            public void run() {
+                // Screenshot: Offering 79.9%, Impervious 52.2%, advice picked Impervious because
+                // rare skill + 30 block scored higher. A well-sampled community margin now wins.
+                try {
+                    AbstractCard strike = com.megacrit.cardcrawl.helpers.CardLibrary
+                            .getCopy("Strike_R");
+                    AbstractCard defend = com.megacrit.cardcrawl.helpers.CardLibrary
+                            .getCopy("Defend_R");
+                    AbstractCard bludgeon = com.megacrit.cardcrawl.helpers.CardLibrary
+                            .getCopy("Bludgeon");
+                    java.util.List<AbstractCard> opts = Arrays.asList(strike, defend, bludgeon);
+                    spirepilot.venture.DeckSummary deck = spirepilot.venture.DeckSummary.of(
+                            Arrays.asList(strike, defend));
+                    spirepilot.venture.VentureAdvisor.Decision visible =
+                            spirepilot.venture.VentureAdvisor.cardReward(opts, deck, 2);
+                    spirepilot.venture.VentureOracle playerData =
+                            new spirepilot.venture.VentureOracle() {
+                                @Override
+                                public boolean reliable() {
+                                    return true;
+                                }
+
+                                @Override
+                                public spirepilot.venture.VentureOracle.Evaluation evaluate(
+                                        String kind, java.util.List<String> options, String state) {
+                                    return spirepilot.venture.VentureOracle.Evaluation.prefer(
+                                            "Strike_R", 85,
+                                            "玩家选取率 79.9%（1.2 万 次选牌）",
+                                            spirepilot.venture.VentureAdvisor.Tier.L0);
+                                }
+                            };
+                    spirepilot.venture.VentureAdvisor.Decision fused =
+                            spirepilot.venture.VentureFusion.fuseCard(
+                                    visible, opts, playerData, "act=2");
+                    Log.info("  S371: visible=" + (visible.choice == null ? "-"
+                                    : visible.choice.cardID)
+                            + " fused=" + (fused.choice == null ? "-" : fused.choice.cardID)
+                            + " tier=" + fused.tier + " reason=" + fused.reason);
+                    Probe.check(fused.choice != null
+                                    && "Strike_R".equals(fused.choice.cardID)
+                                    && fused.tier == spirepilot.venture.VentureAdvisor.Tier.L0
+                                    && fused.reason.contains("玩家数据更推荐"),
+                            "S371 a strong community margin overrides the rarity/block heuristic", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S371 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
         Probe.core("S356 A4: the map hint reads only the visible next nodes and the HP/gold economy",
                 new Runnable(){
             @Override
