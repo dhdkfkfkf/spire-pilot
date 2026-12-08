@@ -10257,6 +10257,179 @@ public final class Probe {
             }
         });
 
+        Probe.core("S367 2.0.1: STS Metrics is an optional tie-breaker, never auto-pick evidence",
+                new Runnable(){
+            @Override
+            public void run() {
+                // The external mod's pick rates may break a tie; they are L0, so the auto gate must
+                // reject them. The table always wins when it can answer.
+                try {
+                    final java.util.Map<String, spirepilot.venture.MetricsBridge.Stat> rates =
+                            new java.util.HashMap<String, spirepilot.venture.MetricsBridge.Stat>();
+                    rates.put("A", new spirepilot.venture.MetricsBridge.Stat(55, 5000, 120));
+                    rates.put("B", new spirepilot.venture.MetricsBridge.Stat(30, 5000, 120));
+                    rates.put("C", new spirepilot.venture.MetricsBridge.Stat(20, 5000, 120));
+                    spirepilot.venture.MetricsOracle.Lookup lookup =
+                            new spirepilot.venture.MetricsOracle.Lookup() {
+                                @Override
+                                public spirepilot.venture.MetricsBridge.Stat stat(
+                                        String cardId, boolean upgraded) {
+                                    return rates.get(cardId);
+                                }
+
+                                @Override
+                                public boolean available() {
+                                    return true;
+                                }
+                            };
+                    spirepilot.venture.MetricsOracle metrics =
+                            new spirepilot.venture.MetricsOracle(lookup);
+                    spirepilot.venture.VentureOracle.Evaluation e = metrics.evaluate(
+                            "card_reward", Arrays.asList("A", "B", "C"), "");
+                    final java.util.Map<String, spirepilot.venture.MetricsBridge.Stat> tied =
+                            new java.util.HashMap<String, spirepilot.venture.MetricsBridge.Stat>();
+                    tied.put("A", new spirepilot.venture.MetricsBridge.Stat(30, 5000, 120));
+                    tied.put("B", new spirepilot.venture.MetricsBridge.Stat(29, 5000, 120));
+                    tied.put("C", new spirepilot.venture.MetricsBridge.Stat(10, 5000, 120));
+                    spirepilot.venture.MetricsOracle close =
+                            new spirepilot.venture.MetricsOracle(
+                                    new spirepilot.venture.MetricsOracle.Lookup() {
+                                        @Override
+                                        public spirepilot.venture.MetricsBridge.Stat stat(
+                                                String id, boolean up) {
+                                            return tied.get(id);
+                                        }
+
+                                        @Override
+                                        public boolean available() {
+                                            return true;
+                                        }
+                                    });
+                    spirepilot.venture.VentureOracle tableFirst =
+                            new spirepilot.venture.VentureOracle() {
+                                @Override
+                                public boolean reliable() {
+                                    return true;
+                                }
+
+                                @Override
+                                public spirepilot.venture.VentureOracle.Evaluation evaluate(
+                                        String kind, java.util.List<String> options, String state) {
+                                    return spirepilot.venture.VentureOracle.Evaluation.prefer(
+                                            "B", 80, "自己的表",
+                                            spirepilot.venture.VentureAdvisor.Tier.L1A);
+                                }
+                            };
+                    spirepilot.venture.VentureOracle.Evaluation fallback =
+                            new spirepilot.venture.CompositeOracle(
+                                    spirepilot.venture.VentureOracle.UNAVAILABLE, metrics)
+                                    .evaluate("card_reward", Arrays.asList("A", "B", "C"), "");
+                    spirepilot.venture.VentureOracle.Evaluation primary =
+                            new spirepilot.venture.CompositeOracle(tableFirst, metrics)
+                                    .evaluate("card_reward", Arrays.asList("A", "B", "C"), "");
+                    boolean modPresent = false;
+                    try {
+                        Class.forName("com.github.paopaoyue.metrics.MetricsMod");
+                        modPresent = true;
+                    } catch (Throwable ignored) {
+                        modPresent = false;
+                    }
+                    boolean bridge = spirepilot.venture.MetricsBridge.available();
+                    Log.info("  S367: metrics=" + e.available + "/" + e.preferred + "/" + e.tier
+                            + " close=" + close.evaluate("card_reward",
+                                    Arrays.asList("A", "B", "C"), "").available
+                            + " fallback=" + fallback.available + "/" + fallback.preferred
+                            + " primary=" + primary.preferred
+                            + " mod=" + modPresent + "/bridge=" + bridge);
+                    Probe.check(e.available && "A".equals(e.preferred)
+                                    && e.tier == spirepilot.venture.VentureAdvisor.Tier.L0
+                                    && e.reason.contains("玩家选取率"),
+                            "S367 community pick rate is read and labelled as external L0", "");
+                    Probe.check(!close.evaluate("card_reward",
+                                    Arrays.asList("A", "B", "C"), "").available,
+                            "S367 a 1-point popularity gap is not an answer", "");
+                    Probe.check(fallback.available && "A".equals(fallback.preferred)
+                                    && primary.available && "B".equals(primary.preferred),
+                            "S367 the table wins when it answers, metrics only fills the gap", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S367 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S368 2.0.1: deck/act/map/campfire/shop advice uses the wider context",
+                new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    AbstractCard strike = com.megacrit.cardcrawl.helpers.CardLibrary
+                            .getCopy("Strike_R");
+                    AbstractCard defend = com.megacrit.cardcrawl.helpers.CardLibrary
+                            .getCopy("Defend_R");
+                    AbstractCard inflame = com.megacrit.cardcrawl.helpers.CardLibrary
+                            .getCopy("Inflame");
+                    spirepilot.venture.DeckSummary fresh = spirepilot.venture.DeckSummary.of(
+                            Arrays.asList(strike, defend));
+                    spirepilot.venture.DeckSummary dup = spirepilot.venture.DeckSummary.of(
+                            Arrays.asList(strike, strike, strike, defend));
+                    double freshStrike = spirepilot.venture.VentureAdvisor.scoreOf(
+                            strike, fresh, 1);
+                    double dupStrike = spirepilot.venture.VentureAdvisor.scoreOf(
+                            strike, dup, 1);
+                    double act1Strike = spirepilot.venture.VentureAdvisor.scoreOf(
+                            strike, fresh, 1);
+                    double act3Strike = spirepilot.venture.VentureAdvisor.scoreOf(
+                            strike, fresh, 3);
+                    double act1Power = spirepilot.venture.VentureAdvisor.scoreOf(
+                            inflame, fresh, 1);
+                    double act3Power = spirepilot.venture.VentureAdvisor.scoreOf(
+                            inflame, fresh, 3);
+                    java.util.List<spirepilot.venture.VentureAdvisor.MapChoice> map =
+                            Arrays.asList(
+                                    new spirepilot.venture.VentureAdvisor.MapChoice(
+                                            1, 0, "普通"),
+                                    new spirepilot.venture.VentureAdvisor.MapChoice(
+                                            1, 1, "普通", new String[]{"休息"}));
+                    spirepilot.venture.VentureAdvisor.MapDecision route =
+                            spirepilot.venture.VentureAdvisor.mapChoice(map, 40, 80, 100);
+                    spirepilot.venture.VentureAdvisor.RoomDecision fire =
+                            spirepilot.venture.VentureAdvisor.campfire(70, 80, true, true,
+                                    Arrays.asList(strike, defend));
+                    spirepilot.venture.VentureAdvisor.RoomDecision strongShop =
+                            spirepilot.venture.VentureAdvisor.shop(200, 75, true, 2,
+                                    Arrays.asList(new spirepilot.venture.VentureAdvisor.Purchase(
+                                            "Bludgeon", "Bludgeon", 50, 20,
+                                            spirepilot.venture.VentureAdvisor.Tier.L1B)));
+                    spirepilot.venture.VentureAdvisor.RoomDecision weakShop =
+                            spirepilot.venture.VentureAdvisor.shop(200, 75, true, 2,
+                                    Arrays.asList(new spirepilot.venture.VentureAdvisor.Purchase(
+                                            "Bludgeon", "Bludgeon", 50, 5,
+                                            spirepilot.venture.VentureAdvisor.Tier.L1B)));
+                    Log.info("  S368: strike fresh/dup=" + freshStrike + "/" + dupStrike
+                            + " act1/act3=" + act1Strike + "/" + act3Strike
+                            + " power=" + act1Power + "/" + act3Power
+                            + " route=" + (route.choice == null ? "-" : route.choice.col)
+                            + " fire=" + fire.reason
+                            + " shop=" + strongShop.choice + "/" + weakShop.choice);
+                    Probe.check(freshStrike - dupStrike >= 1.0,
+                            "S368 the third copy is penalized", "");
+                    Probe.check(act1Strike > act3Strike && act3Power > act1Power,
+                            "S368 act 1 favors frontload, later acts favor scaling", "");
+                    Probe.check(route.choice != null && route.choice.col == 1,
+                            "S368 a node that opens a rest beats a dead end", "");
+                    Probe.check(fire.choice != null && "升级".equals(fire.choice)
+                                    && fire.reason.contains("优先升级"),
+                            "S368 campfire names the best upgrade target", "");
+                    Probe.check(strongShop.choice != null
+                                    && !"删牌".equals(strongShop.choice)
+                                    && "删牌".equals(weakShop.choice),
+                            "S368 a strong card outranks deletion, a weak one does not", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S368 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
         Probe.core("S356 A4: the map hint reads only the visible next nodes and the HP/gold economy",
                 new Runnable(){
             @Override

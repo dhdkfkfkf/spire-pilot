@@ -45,6 +45,24 @@ public final class VentureFusion {
         if (evaluation.preferred == null) {
             return visible;
         }
+        // A. Evidence-first (2.0.1): when OUR table is L1B/L2, it outranks the rarity/raw-number
+        // heuristic instead of merely breaking ties. A visible WARN is still respected -- that is a
+        // safety flag, not a preference -- but a confident heuristic pick no longer overrides
+        // measured evidence.
+        boolean strong = evaluation.tier == VentureAdvisor.Tier.L1B
+                || evaluation.tier == VentureAdvisor.Tier.L2;
+        if (strong && visible.verdict != VentureAdvisor.Verdict.WARN) {
+            AbstractCard picked = find(options, evaluation.preferred);
+            if (picked != null) {
+                String why = "实测更优：" + evaluation.reason;
+                if (visible.choice != null && !picked.cardID.equals(visible.choice.cardID)) {
+                    why += "；与经验判断不同，按实测";
+                }
+                return card(visible, picked, VentureAdvisor.Verdict.PREFER, why,
+                        Math.max(visible.confidence, evaluation.confidence),
+                        VentureAdvisor.InfoSet.VISIBLE_ORACLE, evaluation.tier);
+            }
+        }
         if (visible.verdict == VentureAdvisor.Verdict.INDISTINGUISHABLE) {
             AbstractCard picked = find(options, evaluation.preferred);
             if (picked == null) {

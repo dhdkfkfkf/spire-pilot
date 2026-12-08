@@ -116,6 +116,11 @@ public final class VentureAdvisor {
     }
 
     public static Decision cardReward(List<AbstractCard> options, DeckSummary deck) {
+        return cardReward(options, deck, 0);
+    }
+
+    /** 2.0.1: act-aware; act 0 keeps the old behaviour for tests/tools that do not know the act. */
+    public static Decision cardReward(List<AbstractCard> options, DeckSummary deck, int act) {
         if (options == null || options.isEmpty()) {
             return new Decision(null, "没有可选卡牌", 0, Verdict.NO_ADVICE, Tier.L0,
                     CARD_BASIS, CARD_UNKNOWNS);
@@ -128,7 +133,7 @@ public final class VentureAdvisor {
             if (c == null) {
                 continue;
             }
-            double s = score(c, deck);
+            double s = score(c, deck, act);
             if (s > bestScore) {
                 second = best;
                 secondScore = bestScore;
@@ -161,11 +166,18 @@ public final class VentureAdvisor {
         public final int row;
         public final int col;
         public final String kind;
+        /** Room kinds reachable one row further; null/empty means "no further information". */
+        public final String[] nextKinds;
 
         public MapChoice(int row, int col, String kind) {
+            this(row, col, kind, null);
+        }
+
+        public MapChoice(int row, int col, String kind, String[] nextKinds) {
             this.row = row;
             this.col = col;
             this.kind = kind == null ? "未知" : kind;
+            this.nextKinds = nextKinds;
         }
 
         public String label() {
@@ -221,6 +233,18 @@ public final class VentureAdvisor {
                 continue;
             }
             double s = nodeScore(c.kind, hpPct, gold);
+            // E. One-row lookahead: a node that opens a rest/shop is worth more than a dead end,
+            // and a node that only opens elites at low HP is worth less. Weighted below its own
+            // kind so the visible next room still decides the step.
+            if (c.nextKinds != null && c.nextKinds.length > 0) {
+                double bestNext = Double.NEGATIVE_INFINITY;
+                for (String k : c.nextKinds) {
+                    bestNext = Math.max(bestNext, nodeScore(k, hpPct, gold));
+                }
+                if (bestNext > Double.NEGATIVE_INFINITY) {
+                    s += 0.25 * bestNext;
+                }
+            }
             if (s > bestScore) {
                 second = best;
                 secondScore = bestScore;
@@ -270,8 +294,16 @@ public final class VentureAdvisor {
      * the hint says which action, not which card.
      */
     public static RoomDecision campfire(int hp, int maxHp, boolean canRest, boolean canSmith) {
+        return campfire(hp, maxHp, canRest, canSmith, null);
+    }
+
+    /** 2.0.1: with the deck in hand, a smith recommendation also names the best upgrade target. */
+    public static RoomDecision campfire(int hp, int maxHp, boolean canRest, boolean canSmith,
+                                        List<AbstractCard> deck) {
         double hpPct = maxHp <= 0 ? 1.0 : Math.max(0.0, Math.min(1.0, hp / (double) maxHp));
         int pct = (int) Math.round(hpPct * 100);
+        String up = canSmith ? bestUpgrade(deck) : null;
+        String upText = up == null ? "" : "；优先升级 " + up;
         if (!canRest && !canSmith) {
             return new RoomDecision(null, "没有可用的篝火选项", 0, Verdict.NO_ADVICE, Tier.L0,
                     FIRE_BASIS, FIRE_UNKNOWNS);
@@ -281,7 +313,7 @@ public final class VentureAdvisor {
                     hpPct < 0.5 ? 80 : 65, Verdict.PREFER, Tier.L0, FIRE_BASIS, FIRE_UNKNOWNS);
         }
         if (!canRest) {
-            return new RoomDecision("升级", "只能升级；HP " + pct + "%", 60,
+            return new RoomDecision("升级", "只能升级；HP " + pct + "%" + upText, 60,
                     Verdict.PREFER, Tier.L0, FIRE_BASIS, FIRE_UNKNOWNS);
         }
         if (hpPct < 0.50) {
@@ -289,11 +321,44 @@ public final class VentureAdvisor {
                     hpPct < 0.35 ? 85 : 75, Verdict.PREFER, Tier.L0, FIRE_BASIS, FIRE_UNKNOWNS);
         }
         if (hpPct >= 0.75) {
-            return new RoomDecision("升级", "HP " + pct + "%，升级的长期收益更高", 70,
+            return new RoomDecision("升级", "HP " + pct + "%，升级的长期收益更高" + upText, 70,
                     Verdict.PREFER, Tier.L0, FIRE_BASIS, FIRE_UNKNOWNS);
         }
-        return new RoomDecision(null, "HP " + pct + "%，休息与升级都合理", 50,
+        return new RoomDecision(null, "HP " + pct + "%，休息与升级都合理" + upText, 50,
                 Verdict.INDISTINGUISHABLE, Tier.L0, FIRE_BASIS, FIRE_UNKNOWNS);
+    }
+
+    /**
+     * The card whose upgrade changes the most raw output per unit of energy. Deliberately shallow:
+     * it compares the engine's own upgraded copy, so mod cards with text-only upgrades fall back to
+     * the next candidate instead of being guessed. Null when nothing is worth calling out.
+     */
+    static String bestUpgrade(List<AbstractCard> deck) {
+        if (deck == null) {
+            return null;
+        }
+        double best = 0.6;
+        String name = null;
+        for (AbstractCard c : deck) {
+            if (c == null || !c.canUpgrade()) {
+                continue;
+            }
+            try {
+                AbstractCard u = c.makeCopy();
+                u.upgrade();
+                double delta = (u.baseDamage - c.baseDamage) * 0.6
+                        + (u.baseBlock - c.baseBlock) * 0.5
+                        + (u.baseMagicNumber - c.baseMagicNumber) * 0.4
+                        - (u.cost - c.cost) * 1.5;
+                if (delta > best) {
+                    best = delta;
+                    name = u.name;
+                }
+            } catch (Throwable ignored) {
+                // a mod card whose copy/upgrade throws is simply not a candidate
+            }
+        }
+        return name;
     }
 
     /**
@@ -303,11 +368,6 @@ public final class VentureAdvisor {
      */
     public static RoomDecision shop(int gold, int purgeCost, boolean purgeWorth,
                                     int purgeTargets, List<Purchase> purchases) {
-        if (purgeWorth && purgeCost > 0 && gold >= purgeCost) {
-            return new RoomDecision("删牌", "金币 " + gold + "，删牌 " + purgeCost
-                    + "；牌组里可删的诅咒/基础攻击 " + purgeTargets + " 张", 75,
-                    Verdict.PREFER, Tier.L0, SHOP_BASIS, SHOP_UNKNOWNS);
-        }
         Purchase best = null;
         Purchase second = null;
         if (purchases != null) {
@@ -322,6 +382,14 @@ public final class VentureAdvisor {
                     second = p;
                 }
             }
+        }
+        // F. A clearly strong, affordable card now outranks deletion. The old order always purged,
+        // which is why the shop felt tone-deaf when a measured upgrade card was on the shelf.
+        if (purgeWorth && purgeCost > 0 && gold >= purgeCost
+                && (best == null || best.score < 12.0)) {
+            return new RoomDecision("删牌", "金币 " + gold + "，删牌 " + purgeCost
+                    + "；牌组里可删的诅咒/基础攻击 " + purgeTargets + " 张", 75,
+                    Verdict.PREFER, Tier.L0, SHOP_BASIS, SHOP_UNKNOWNS);
         }
         if (best == null) {
             if (purchases == null || purchases.isEmpty()) {
@@ -342,7 +410,16 @@ public final class VentureAdvisor {
                 confidence, Verdict.PREFER, best.tier, SHOP_BASIS, SHOP_UNKNOWNS);
     }
 
+    /** Gate seam: the raw card score, so tests can compare deck/act variants directly. */
+    public static double scoreOf(AbstractCard c, DeckSummary deck, int act) {
+        return score(c, deck, act);
+    }
+
     static double score(AbstractCard c, DeckSummary deck) {
+        return score(c, deck, 0);
+    }
+
+    static double score(AbstractCard c, DeckSummary deck, int act) {
         if (c.type == AbstractCard.CardType.CURSE || c.type == AbstractCard.CardType.STATUS) {
             return -1000;
         }
@@ -384,6 +461,44 @@ public final class VentureAdvisor {
             if (c.type == AbstractCard.CardType.SKILL && deck.skills > 15) {
                 s -= 0.2;
             }
+            // B. Deck awareness: the third copy is a real cost, and a deck whose curve is already
+            // saturated should not receive another card of the same weight.
+            int same = 0;
+            if (c.cardID != null && deck.copies != null) {
+                Integer n = deck.copies.get(c.cardID);
+                same = n == null ? 0 : n;
+            }
+            if (same >= 3) {
+                s -= 2.5;
+            } else if (same == 2) {
+                s -= 1.0;
+            } else if (same == 1) {
+                s -= 0.3;
+            }
+            if (deck.avgCost > 0 && deck.avgCost < 1.3 && c.cost >= 2) {
+                s += 0.5;
+            }
+            if (deck.avgCost > 2.0 && c.cost >= 0 && c.cost <= 1) {
+                s += 0.4;
+            }
+            if (deck.cards >= 32 && c.type != AbstractCard.CardType.POWER
+                    && c.rarity == AbstractCard.CardRarity.COMMON) {
+                s -= 0.4;
+            }
+            if (c.type == AbstractCard.CardType.ATTACK && deck.cards > 0
+                    && deck.attacks * 2 > deck.cards) {
+                s -= 0.5;
+            }
+        }
+        // C. Act context: act 1 wants front-loaded damage; later acts want scaling.
+        if (act == 1) {
+            if (c.type == AbstractCard.CardType.ATTACK) {
+                s += 0.3;
+            } else if (c.type == AbstractCard.CardType.POWER) {
+                s -= 0.2;
+            }
+        } else if (act >= 2 && c.type == AbstractCard.CardType.POWER) {
+            s += act >= 3 ? 0.5 : 0.3;
         }
         return s;
     }

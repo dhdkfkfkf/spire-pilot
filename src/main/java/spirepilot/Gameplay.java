@@ -2986,7 +2986,8 @@ public final class Gameplay {
         spirepilot.venture.VentureAdvisor.Decision decision =
                 spirepilot.venture.VentureAdvisor.cardReward(group,
                         spirepilot.venture.DeckSummary.of(
-                                AbstractDungeon.player.masterDeck.group));
+                                AbstractDungeon.player.masterDeck.group),
+                        AbstractDungeon.actNum);
         return spirepilot.venture.VentureFusion.fuseCard(
                 decision, group, Gameplay.activeOracle(), state);
     }
@@ -3233,8 +3234,28 @@ public final class Gameplay {
             if (node == null || node.room == null) {
                 continue;
             }
+            java.util.ArrayList<String> next = new java.util.ArrayList<String>();
+            try {
+                for (com.megacrit.cardcrawl.map.MapEdge e2 : node.getEdges()) {
+                    if (e2 == null || e2.dstY < 0 || e2.dstY >= AbstractDungeon.map.size()) {
+                        continue;
+                    }
+                    java.util.ArrayList<com.megacrit.cardcrawl.map.MapRoomNode> nrow =
+                            AbstractDungeon.map.get(e2.dstY);
+                    if (nrow == null || e2.dstX < 0 || e2.dstX >= nrow.size()) {
+                        continue;
+                    }
+                    com.megacrit.cardcrawl.map.MapRoomNode nn = nrow.get(e2.dstX);
+                    if (nn != null && nn.room != null) {
+                        next.add(Gameplay.roomKind(nn.room));
+                    }
+                }
+            } catch (Throwable ignored) {
+                // no lookahead is still a valid choice
+            }
             choices.add(new spirepilot.venture.VentureAdvisor.MapChoice(
-                    edge.dstY, edge.dstX, Gameplay.roomKind(node.room)));
+                    edge.dstY, edge.dstX, Gameplay.roomKind(node.room),
+                    next.toArray(new String[next.size()])));
         }
         spirepilot.venture.VentureAdvisor.MapDecision decision =
                 spirepilot.venture.VentureAdvisor.mapChoice(choices, hp,
@@ -3336,7 +3357,8 @@ public final class Gameplay {
                 canSmith = false;
             }
             spirepilot.venture.VentureAdvisor.RoomDecision d =
-                    spirepilot.venture.VentureAdvisor.campfire(hp, maxHp, canRest, canSmith);
+                    spirepilot.venture.VentureAdvisor.campfire(hp, maxHp, canRest, canSmith,
+                            AbstractDungeon.player.masterDeck.group);
             String state = "hp=" + hp + "/" + maxHp + ",act=" + AbstractDungeon.actNum
                     + ",asc=" + AbstractDungeon.ascensionLevel
                     + ",rest=" + canRest + ",smith=" + canSmith;
@@ -6910,7 +6932,14 @@ public final class Gameplay {
     }
 
     private static spirepilot.venture.VentureOracle activeOracle() {
-        return ventureOracle != null ? ventureOracle : spirepilot.venture.TableOracle.forPlayer();
+        if (ventureOracle != null) {
+            return ventureOracle;
+        }
+        // Our table first; if it cannot answer (uncovered act/card), the optional STS Metrics
+        // popularity signal may break a tie. Its tier is L0, so it never feeds auto-pick.
+        return new spirepilot.venture.CompositeOracle(
+                spirepilot.venture.TableOracle.forPlayer(),
+                spirepilot.venture.MetricsOracle.shared());
     }
 
     /** Probe hook (S347): the live numbers the lethal-end-turn vote reads. */
