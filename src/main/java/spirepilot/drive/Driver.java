@@ -1556,13 +1556,23 @@ public final class Driver {
             waiting.combatOver = combatOver();
             return waiting;
         }
-        // TWO calls, and both are required. endTurn() only latches turnHasEnded; the room's
-        // endTurn() queues ClearCardQueue + DiscardAtEndOfTurn. Doing only the first never advances
-        // the turn; doing only the second never discards the hand.
-        gam.endTurn();
+        // ONE call, in the LIVE game's order. AbstractRoom.endTurn() queues ClearCardQueueAction +
+        // DiscardAtEndOfTurnAction + AbstractRoom$1; the last one queues EndTurnAction, and THAT is
+        // what calls GameActionManager.endTurn() and latches turnHasEnded -- i.e. after the hand has
+        // been discarded, not before.
+        //
+        // The old code latched it here, before the room's block: that made every patch a mod puts on
+        // GameActionManager.endTurn see a FULL hand in the sandbox and an already-discarded one live.
+        // spire-garden's END_OF_TURN_IN_HAND trait (素描·临摹) is exactly such a patch, so the search
+        // planned an upgrade (H=zixiu:Mi+) the real game never performed (H=zixiu:Mi) and execution
+        // stopped on the first end turn with "局面与计划不一致". The drain below runs AbstractRoom$1 ->
+        // EndTurnAction for us, which is the same point the live engine latches at.
         AbstractRoom room = AbstractDungeon.getCurrRoom();
         if (room != null) {
             room.endTurn();
+        } else {
+            // No room to run the block: keep the latch so a hand-driven end turn still finishes.
+            gam.endTurn();
         }
         suppressRoomEndTurn = true;
         float savedDelta = simDelta;
