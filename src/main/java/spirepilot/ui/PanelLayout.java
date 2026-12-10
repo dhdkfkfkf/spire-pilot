@@ -507,7 +507,10 @@ public final class PanelLayout {
     public static float[] hiddenTabRect(float screenWidth, float screenHeight, float scale) {
         float w = 96.0f * scale;
         float h = 28.0f * scale;
-        return new float[]{x0(screenWidth, scale) + width(scale) - w, y0(screenHeight, scale) - h, w, h};
+        // 2.0.5 (player report): the tab sat right under the top bar and covered the turn counter.
+        // Push it one tab-height into the play area so the hidden state leaves the top bar alone.
+        return new float[]{x0(screenWidth, scale) + width(scale) - w,
+                y0(screenHeight, scale) - h - 40.0f * scale, w, h};
     }
 
     /** Hit test for the "show the panel again" tab; returns the hide button's index or -1. */

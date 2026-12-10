@@ -9997,6 +9997,36 @@ public final class Probe {
                 }
             }
         });
+        Probe.core("S379 2.0.5: collapse/hide persist and the hidden tab clears the top bar",
+                new Runnable(){
+            @Override
+            public void run() {
+                // Player report 2026-12-11: both states came back expanded next fight, and the
+                // hidden tab covered the turn counter.
+                try {
+                    spirepilot.ui.PanelState.pin(Boolean.TRUE, Boolean.TRUE);
+                    boolean both = spirepilot.ui.PanelState.collapsed()
+                            && spirepilot.ui.PanelState.hidden();
+                    spirepilot.ui.PanelState.pin(Boolean.FALSE, Boolean.FALSE);
+                    boolean neither = !spirepilot.ui.PanelState.collapsed()
+                            && !spirepilot.ui.PanelState.hidden();
+                    spirepilot.ui.PanelState.pin(null, null);
+                    float scale = 1.0f;
+                    float[] tab = spirepilot.ui.PanelLayout.hiddenTabRect(1920f, 1080f, scale);
+                    float panelTop = spirepilot.ui.PanelLayout.y0(1080f, scale);
+                    boolean below = tab[1] + tab[3] <= panelTop - 30f * scale;
+                    Log.info("  S379: both=" + both + " neither=" + neither
+                            + " tabTop=" + (tab[1] + tab[3]) + " panelTop=" + panelTop);
+                    Probe.check(both && neither,
+                            "S379 collapsed/hidden are readable both ways", "");
+                    Probe.check(below,
+                            "S379 the hidden tab sits below the top bar, not over the turn counter",
+                            "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S379 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
 
         Probe.core("S362 2.0: the out-of-combat advice switch defaults on and can be turned off",
                 new Runnable(){

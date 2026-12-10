@@ -37,7 +37,7 @@ import java.util.List;
  */
 public final class Hud implements PostRenderSubscriber {
 
-    private static volatile boolean enabled = true;
+    private static volatile boolean enabled = !PanelState.hidden();
     private static volatile boolean demo;
     private static int failures;
     private static String lastFailure;
@@ -246,6 +246,8 @@ public final class Hud implements PostRenderSubscriber {
      */
     public static void toggle() {
         enabled = !enabled;
+        // 2.0.5 (player report): 隐藏 must survive the next fight and a restart.
+        PanelState.writeHidden(!enabled);
     }
 
     public static boolean visible() {
@@ -261,6 +263,7 @@ public final class Hud implements PostRenderSubscriber {
      * the thing it is diagnosing.
      */
     public static void demo() {
+        demoWasEnabled = enabled;
         demoUntil = System.currentTimeMillis() + 5000L;
         enabled = true;
         Log.info("F12: overlay demo for 5s");
@@ -268,12 +271,28 @@ public final class Hud implements PostRenderSubscriber {
 
     /** Stops the demo immediately (F8/F10 do this: the player is back to the real plan). */
     public static void demoOff() {
-        demoUntil = 0L;
+        // Gameplay calls this at the start of every solve, so it must NOT touch `enabled` unless a
+        // demo is actually running; otherwise starting a solve un-hides a hidden panel.
+        if (demoUntil != 0L) {
+            demoUntil = 0L;
+            enabled = demoWasEnabled;
+        }
     }
 
     private static boolean demoActive() {
-        return System.currentTimeMillis() < demoUntil;
+        if (demoUntil == 0L) {
+            return false;
+        }
+        if (System.currentTimeMillis() < demoUntil) {
+            return true;
+        }
+        demoUntil = 0L;
+        // The demo is over: return to the player's own hidden/visible choice, not "always visible".
+        enabled = demoWasEnabled;
+        return false;
     }
+
+    private static volatile boolean demoWasEnabled = true;
 
     /** m05752: the panel's click gate asks the same question the draw path does. */
     public static boolean isDemo() {
@@ -308,14 +327,15 @@ public final class Hud implements PostRenderSubscriber {
             if (enabled) {
                 try {
                     if (CardCrawlGame.mode == CardCrawlGame.GameMode.GAMEPLAY) {
+                        // 2.0.5 (player report): the map marker was drawn AFTER the advice band, so
+                        // its thick ring / 「建议走这里」 box covered the event text inside the band.
+                        // Draw the marker first; the band then paints on top of it.
+                        spirepilot.ui.Panel.renderMapMarker(sb,
+                                spirepilot.Gameplay.ventureMapMarker());
                         String venture = spirepilot.Gameplay.ventureHint();
                         if (!venture.isEmpty()) {
                             spirepilot.ui.Panel.renderVenture(sb, venture);
                         }
-                        // A2.0: draw the advised map node itself; the band no longer asks the
-                        // player to translate "第 N 层 第 M 列" into a spot on the map.
-                        spirepilot.ui.Panel.renderMapMarker(sb,
-                                spirepilot.Gameplay.ventureMapMarker());
                         // 2.0.1: read-only preview sandbox button, below the panel on the map.
                         spirepilot.ui.Panel.renderPreview(sb);
                         // The band/button render after the game and cover its cursor; draw the ring

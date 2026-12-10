@@ -39,7 +39,7 @@ public final class Panel {
 
     /** True while the pointer is over the header's 导出报告 button (1.0.0 feedback request). */
     private static volatile boolean reportHover;
-    private static volatile boolean collapsed;
+    private static volatile boolean collapsed = PanelState.collapsed();
     /**
      * The plan-text gate {@link #render} is given, so that "is there a plan to draw" stays a
      * question the caller can answer without building the answer.
@@ -421,6 +421,7 @@ public final class Panel {
             spirepilot.Gameplay.toggleAutopilot();
         } else if ("collapse".equals(id)) {
             collapsed = !collapsed;
+            PanelState.writeCollapsed(collapsed);
         } else if ("seconds".equals(id)) {
             // 1.1.0 (user m06672): the same slot carries the turn budget while 全自动 is on.
             if (spirepilot.Gameplay.fullAuto()) {
