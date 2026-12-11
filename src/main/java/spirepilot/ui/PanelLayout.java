@@ -508,9 +508,10 @@ public final class PanelLayout {
         float w = 96.0f * scale;
         float h = 28.0f * scale;
         // 2.0.5 (player report): the tab sat right under the top bar and covered the turn counter.
-        // Push it one tab-height into the play area so the hidden state leaves the top bar alone.
+        // 2.0.7 (same report, second pass): 40 units were not enough; push it 80 units into the
+        // play area so the hidden state leaves the top bar and the turn counter alone.
         return new float[]{x0(screenWidth, scale) + width(scale) - w,
-                y0(screenHeight, scale) - h - 40.0f * scale, w, h};
+                y0(screenHeight, scale) - h - 80.0f * scale, w, h};
     }
 
     /** Hit test for the "show the panel again" tab; returns the hide button's index or -1. */
