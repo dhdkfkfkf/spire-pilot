@@ -253,6 +253,39 @@ public final class PanelLayout {
     }
 
     /**
+     * How much of the screen's bottom the out-of-combat advice band leaves free, in game units.
+     *
+     * <p>2.0.8 (player report 2026-12-12 "建议面板的字展示不完"): the band used to stop at a fixed
+     * 12 lines and end the last one with "…", which dropped whole sections of a card-reward hint --
+     * the 自动 verdict and the boss line at the bottom. It now grows to the room the screen actually
+     * has; this inset is where it stops. The bottom strip (map legend, the reward screen's 刷新 /
+     * 跳过 row, the shop's leave button) sits there, and covering it would only trade one hidden line
+     * for another.
+     */
+    private static final float VENTURE_BOTTOM_INSET = 96.0f;
+
+    /** The tallest the advice band may get before it would run into that bottom strip. */
+    public static float ventureMaxHeight(float screenHeight, float scale) {
+        return Math.max(0.0f, y0(screenHeight, scale) - VENTURE_BOTTOM_INSET * scale);
+    }
+
+    /**
+     * How many advice lines fit inside {@link #ventureMaxHeight}.
+     *
+     * <p>Pure arithmetic on purpose: the renderer asks this every frame the band is drawn, and a
+     * headless gate can prove that a 1080 screen fits far more than the old fixed 12 -- which is
+     * what makes "自适应" testable without launching the game's UI.
+     */
+    public static int ventureMaxLines(float screenHeight, float scale, float lineBox,
+                                      float verticalPad) {
+        if (lineBox <= 0.0f) {
+            return 1;
+        }
+        int fit = (int) Math.floor((ventureMaxHeight(screenHeight, scale) - verticalPad) / lineBox);
+        return Math.max(1, fit);
+    }
+
+    /**
      * The "导出报告" button in the header band (player feedback request, 1.0.0).
      *
      * <p>1.1.0: it is an icon-sized square at the right end of the header instead of an 84 px pill,

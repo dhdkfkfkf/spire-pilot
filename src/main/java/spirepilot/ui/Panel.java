@@ -641,14 +641,21 @@ public final class Panel {
                 // unreadable. Wrap at a fixed, readable tier instead; never shrink below it.
                 float tier = 0.95f;
                 float maxW = w - 2.0f * pad;
-                String wrapKey = hint + "|" + Math.round(maxW);
+                float lineBox = PanelLayout.LINE_H * tier * scale;
+                float vpad = 4.0f * scale;
+                // 2.0.8 (player report 2026-12-12 "建议面板的字展示不完"): the wrap stopped at 12
+                // lines, so a card-reward hint with 实测 + 玩家 + 经验 + 自动 cut the last sections
+                // off behind "…" -- the auto-pick verdict and the boss line never showed. Take the
+                // number of lines from the room the screen has instead: the band adapts its height
+                // to the text, and the text is never silently shortened.
+                int maxLines = PanelLayout.ventureMaxLines(Settings.HEIGHT, scale, lineBox,
+                        2.0f * vpad);
+                String wrapKey = hint + "|" + Math.round(maxW) + "|" + maxLines;
                 if (!wrapKey.equals(ventureWrapKey)) {
-                    ventureWrapLines = wrapText(font, hint, tier, maxW, 12);
+                    ventureWrapLines = wrapText(font, hint, tier, maxW, maxLines);
                     ventureWrapKey = wrapKey;
                 }
                 java.util.List<String> lines = ventureWrapLines;
-                float lineBox = PanelLayout.LINE_H * tier * scale;
-                float vpad = 4.0f * scale;
                 float h = Math.max(PanelLayout.headerHeight(scale),
                         lines.size() * lineBox + 2.0f * vpad);
                 ventureBandHeight = h;

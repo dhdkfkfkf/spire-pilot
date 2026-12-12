@@ -10027,6 +10027,36 @@ public final class Probe {
                 }
             }
         });
+        Probe.core("S380 2.0.8: the advice band takes its height from the screen, not a 12-line cap",
+                new Runnable(){
+            @Override
+            public void run() {
+                // Player report 2026-12-12: a card-reward hint showed "…" because the band stopped
+                // at 12 lines, dropping the 自动 verdict and the boss line at the bottom.
+                try {
+                    float scale = 1.0f;
+                    float lineBox = spirepilot.ui.PanelLayout.LINE_H * 0.95f * scale;
+                    float vpad = 8.0f * scale;
+                    int tall = spirepilot.ui.PanelLayout.ventureMaxLines(1080f, scale, lineBox, vpad);
+                    int mid = spirepilot.ui.PanelLayout.ventureMaxLines(864f, scale, lineBox, vpad);
+                    int small = spirepilot.ui.PanelLayout.ventureMaxLines(720f, scale, lineBox, vpad);
+                    float maxH = spirepilot.ui.PanelLayout.ventureMaxHeight(1080f, scale);
+                    float top = spirepilot.ui.PanelLayout.y0(1080f, scale);
+                    Log.info("  S380: lines 1080=" + tall + " 864=" + mid + " 720=" + small
+                            + " maxH=" + maxH + " top=" + top);
+                    Probe.check(tall > 12,
+                            "S380 a 1080 screen fits more advice lines than the old fixed 12",
+                            String.valueOf(tall));
+                    Probe.check(tall >= mid && mid >= small && small >= 1,
+                            "S380 the band shrinks with the screen instead of truncating",
+                            tall + "/" + mid + "/" + small);
+                    Probe.check(maxH > 0.0f && maxH < top,
+                            "S380 the band stops above the bottom strip", maxH + " of " + top);
+                } catch (Throwable t) {
+                    Probe.check(false, "S380 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
 
         Probe.core("S362 2.0: the out-of-combat advice switch defaults on and can be turned off",
                 new Runnable(){
