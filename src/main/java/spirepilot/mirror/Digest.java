@@ -55,12 +55,29 @@ public final class Digest {
      * stay cheap and byte-identical (S291/ROADMAP-1.8), while execution correctness must not miss a
      * consumed relic counter or a changed orb. Do not switch the search default; use this method at
      * the execution boundary only.
+     *
+     * <p>2.0.13 (player report 2026-12-14): the execution profile also stops annotating
+     * {@code costForTurn} outside the HAND. A card just played to the discard pile keeps the
+     * temporary {@code (0)} in the live game until the turn ends, while a sandbox copy can lose it
+     * on the way through the play/reset path -- the plan then read "X=…BreakSky+" vs the live
+     * "X=…BreakSky+(0)" and 半自动 stopped, 全自动 re-solved in a loop. The temporary cost of a card
+     * that is not in hand cannot change this turn's legal plays; the hand keeps it because energy
+     * arithmetic depends on it.
      */
     public static String ofCurrentForExecution() {
-        return ofCurrent(true);
+        return ofCurrent(true, true);
     }
 
     public static String ofCurrent(boolean extras) {
+        return ofCurrent(extras, false);
+    }
+
+    /**
+     * @param handOnlyCost execution profile: annotate {@code costForTurn} on hand cards only, so a
+     *                     transient temporary cost on a discarded/drawn card (which the live game and
+     *                     a sandbox can reset at different moments) is not read as a changed board.
+     */
+    private static String ofCurrent(boolean extras, boolean handOnlyCost) {
         // B192 round 2 (upstream 1.0.4): own the live mod statics BEFORE the digest is taken. The
         // quick-search pre-check compares this digest against one taken after the capture; when the
         // capture registers a new dynamic root (a pet field that was null a moment ago, say) the
@@ -124,8 +141,10 @@ public final class Digest {
                     sb.append(" sz=").append(szPending.intValue());
                 }
                 sb.append(" H=").append(pile(p.hand));
-                sb.append(" D=").append(pile(p.drawPile));
-                sb.append(" X=").append(pile(p.discardPile));
+                // 2.0.13: the execution profile annotates temporary cost on the HAND only; see
+                // ofCurrentForExecution(). The search key keeps the old annotations byte-for-byte.
+                sb.append(" D=").append(pile(p.drawPile, !handOnlyCost));
+                sb.append(" X=").append(pile(p.discardPile, !handOnlyCost));
                 sb.append(" E=").append(pile(p.exhaustPile, false));
             }
             if (AbstractDungeon.getMonsters() != null
