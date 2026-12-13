@@ -10237,6 +10237,52 @@ public final class Probe {
                 }
             }
         });
+        Probe.core("S384 2.0.13: a discarded card's temporary cost is not in the execution digest",
+                new Runnable(){
+            @Override
+            public void run() {
+                // Player report 2026-12-14 (Fengyun): a card just played keeps its temporary cost in
+                // the live discard pile; the plan's digest carried "X=…BreakSky+" and the live one
+                // "X=…BreakSky+(0)", so 半自动 stopped and 全自动 re-solved in a loop.
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9384L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Defend_R", "Defend_R"};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    spirepilot.drive.Driver.drain(4000, 800L);
+                    com.megacrit.cardcrawl.characters.AbstractPlayer p = AbstractDungeon.player;
+                    com.megacrit.cardcrawl.cards.AbstractCard c = null;
+                    for (com.megacrit.cardcrawl.cards.AbstractCard x : new java.util.ArrayList<com.megacrit.cardcrawl.cards.AbstractCard>(p.hand.group)) {
+                        if ("Strike_R".equals(x.cardID)) {
+                            c = x;
+                            break;
+                        }
+                    }
+                    Probe.check(c != null, "S384 a Strike is in hand for this gate", "hand=" + p.hand.group.size());
+                    if (c == null) {
+                        return;
+                    }
+                    p.hand.moveToDiscardPile(c);
+                    c.cost = 2;
+                    c.costForTurn = 0;
+                    String exec = spirepilot.mirror.Digest.ofCurrentForExecution();
+                    String search = spirepilot.mirror.Digest.ofCurrent();
+                    boolean execHasCost = exec.contains("Strike_R(0)");
+                    boolean searchHasCost = search.contains("Strike_R(0)");
+                    Log.info("  S384 execHasCost=" + execHasCost + " searchHasCost=" + searchHasCost
+                            + " execX=" + between(exec, " X=", " E=") + " searchX="
+                            + between(search, " X=", " E="));
+                    Probe.check(!execHasCost,
+                            "S384 the execution digest ignores a discarded card's temporary cost", exec);
+                    Probe.check(searchHasCost,
+                            "S384 the search key still carries it (byte-identical goldens)", search);
+                } catch (Throwable t) {
+                    Probe.check(false, "S384 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
 
         Probe.core("S362 2.0: the out-of-combat advice switch defaults on and can be turned off",
                 new Runnable(){
@@ -27599,6 +27645,19 @@ private static void s78Write(File file, String text, long modified) {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    /** The text between two markers, for gate messages (" X=…" inside a digest). */
+    private static String between(String s, String from, String to) {
+        if (s == null) {
+            return "";
+        }
+        int a = s.indexOf(from);
+        if (a < 0) {
+            return "";
+        }
+        int b = s.indexOf(to, a + from.length());
+        return b < 0 ? s.substring(a + from.length()) : s.substring(a + from.length(), b);
     }
 
     private static void rollIntents() {        try {

@@ -12,6 +12,15 @@ Spire Pilot 的完整版本历史。**每个版本只做一件事**，写清改�
 
 ## 2.0 — 战斗外的副驾驶
 
+### 2.0.14 — settle 检查改用执行 profile（2.0.13 只修了一半）
+
+- **现象**：2.0.13 之后同样的 `X=…(0)` 报错仍在。
+- **根因**：settle 的稳定性比较用的是**搜索用** digest（`stableNow` vs `step.digest`），不是执行 profile；
+  2.0.13 只改了 `ofCurrentForExecution()`，这条比较仍带着弃牌堆的临时 `costForTurn` 标注，所以照旧判「局面已变」。
+- **改法**：settle 的两侧都改用执行 profile（`execNow` / `step.execDigest`，手搓结果回退到 `step.digest`）；
+  `divergedWhy` 也从执行 digest 取差。搜索 key 保持逐字节不变。
+- **门禁**：S384 钉住"执行 digest 不含弃牌堆临时费用、搜索 key 仍含"；S127/S210/S212/S349/S350/S285。
+
 ### 2.0.13 — 弃牌堆里的临时费用不再被当成「局面已变」
 
 - **现象**（玩家反馈 2026-12-14，风云角色）：半自动停下

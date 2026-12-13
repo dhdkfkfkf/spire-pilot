@@ -6720,9 +6720,16 @@ public final class Gameplay {
             return;
         }
         Solver.Step step = pending;
-        String digestNow = Digest.ofCurrent();
-        String stableNow = Digest.stable(digestNow);
-        String stableExpected = Digest.stable(step.digest);
+        // 2.0.13: compare the EXECUTION profile here, not the search key. The search digest
+        // annotates a temporary `costForTurn` on a card that just went to the discard pile; the live
+        // game and a sandbox copy can clear it at different moments, so the settle check below read
+        // "X=…(0)" as a changed board and stopped (半自动) or re-solved in a loop (全自动). The
+        // execution digest is a superset of the search one (potion slots, relic counters, orbs) and
+        // now leaves that outside-hand temporary cost out; use it on both sides.
+        String execNow = Digest.ofCurrentForExecution();
+        String digestNow = execNow;
+        String stableNow = Digest.stable(execNow);
+        String stableExpected = Digest.stable(step.execDigest != null ? step.execDigest : step.digest);
         // B85: an end turn that ENDED THE FIGHT can never match the planned digest -- the room is
         // gone and the monster turn the line predicted never runs -- so the drift path below would
         // sit in its settle window while the panel clears the finished fight out from under the
@@ -6762,7 +6769,7 @@ public final class Gameplay {
         Digest.Diff execDiff = Digest.Diff.NONE;
         String execLive = null;
         if (!fightEnded && step.execDigest != null) {
-            execLive = Digest.ofCurrentForExecution();
+            execLive = execNow;
             execDiff = Digest.classifyForExecution(step.execDigest, execLive);
         }
         boolean hasNextStep = plan != null && plan.plan != null && Gameplay.step + 1 < plan.plan.size();
@@ -6776,7 +6783,9 @@ public final class Gameplay {
             divergedWhy = execDiff != Digest.Diff.NONE
                     ? Digest.firstDifference(step.execDigest, execLive)
                     : (rngDiff ? "随机位置与计划不同"
-                            : Digest.firstDifference(step.digest, digestNow));
+                            : Digest.firstDifference(
+                                    step.execDigest != null ? step.execDigest : step.digest,
+                                    execNow));
             Log.warn("step " + (Gameplay.step + 1) + " diverged from the plan: kind="
                     + divergedKind + " first=" + divergedWhy
                     + " rng=" + (rngDiff ? "DIFFERS" : "same"));
