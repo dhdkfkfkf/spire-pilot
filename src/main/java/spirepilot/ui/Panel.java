@@ -36,6 +36,14 @@ public final class Panel {
     private static int previewHover = -1;
     /** Last drawn venture band height, so the preview button sits BELOW it, not on top. */
     private static float ventureBandHeight;
+    /**
+     * Bounds of the preview recommendation text drawn last frame ({x, y, w, h}), or null.
+     *
+     * <p>2.0.9 (player report 2026-12-13): that text is pure white on the map with no background, but
+     * it still renders after the game's cursor, so glyphs covered the pointer -- "纯文字的也是".
+     * Recording the box lets the cursor be put back on top only where the text is.
+     */
+    private static float[] previewTextRect;
 
     /** True while the pointer is over the header's 导出报告 button (1.0.0 feedback request). */
     private static volatile boolean reportHover;
@@ -485,7 +493,7 @@ public final class Panel {
                     sb.end();
                 }
             }
-            drawCursorRing(sb, wasDrawing);
+            drawCursorRing(sb, wasDrawing, true);
         } catch (Throwable t) {
             if (failures++ == 0) {
                 Log.error("panel render failed", t);
@@ -540,6 +548,7 @@ public final class Panel {
 
     /** 「求解预览」 + comparison/recommendation lines, drawn on the map. */
     public static void renderPreview(SpriteBatch sb) {
+        previewTextRect = null;
         if (!spirepilot.ui.Hud.visible() || !spirepilot.venture.PreviewSession.available()) {
             return;
         }
@@ -587,6 +596,7 @@ public final class Panel {
                     float h = msgLines.size() * msgBox + gap + cmpLines.size() * cmpBox;
                     float bottom = 70.0f * scale;
                     float y = bottom + h;
+                    previewTextRect = new float[]{wideLeft, bottom, wideW, h};
                     for (String line : msgLines) {
                         text(sb, font, line, wideLeft, y, msgTier, 1.0f, 1.0f, 1.0f, 1.0f);
                         y -= msgBox;
@@ -686,6 +696,10 @@ public final class Panel {
      * A2.0 (user: "第几层第几列根本不明显"): draw the advised map node itself. A gold square and a
      * label sit on the node, so the player never has to translate a row/column into a clickable
      * spot. Read-only: no hitbox is added and clicks pass through to the map.
+     *
+     * <p>2.0.9: called from {@link MapMarkerPatch}, i.e. at the end of the map screen's own render,
+     * not from post-render. That is what keeps the marker above the map nodes but below event
+     * screens, the fade and the cursor.
      */
     public static void renderMapMarker(SpriteBatch sb, float[] point) {
         if (point == null) {
@@ -765,6 +779,8 @@ public final class Panel {
                     sb.end();
                 }
             }
+            // The tab is painted over the game's pointer too; put the pointer back on top.
+            drawCursorRing(sb, sb.isDrawing(), false);
         } catch (Throwable t) {
             if (failures++ == 0) {
                 Log.error("panel hidden-tab render failed", t);
@@ -2017,44 +2033,115 @@ public final class Panel {
     }
 
     /**
-     * A ring at the mouse position, drawn after everything.
+     * Public wrapper: the out-of-combat band/button also render over the game cursor.
      *
-     * <p>This overlay renders after the game, so it can cover the game's own cursor. The ring makes
-     * the pointer visible over the panel without pretending a post-render hook can draw behind the UI.
+     * <p>ModTheSpire's post-render hook runs after {@code CardCrawlGame.render}, so the panel and the
+     * advice band cover the game's pointer. 1.1.0 compensated with a small yellow ring, but a player
+     * still reported "鼠标滑到面板那里看不到鼠标，鼠标被面板盖住了" (2026-12-13): a ring is not a
+     * pointer. Re-drawing {@link com.megacrit.cardcrawl.core.CardCrawlGame#cursor} puts the game's
+     * real arrow -- including its hand / click states and rotation -- back on top, at the position
+     * the game already tracks.
      */
-    /** Public wrapper: the out-of-combat band/button also render over the game cursor. */
     public static void renderCursorRing(SpriteBatch sb) {
-        drawCursorRing(sb, sb.isDrawing());
+        drawCursorRing(sb, sb.isDrawing(), false);
     }
 
-    private static void drawCursorRing(SpriteBatch sb, boolean wasDrawing) {
-        if (ImageMaster.WHITE_SQUARE_IMG == null) {
-            return;
-        }
+    private static void drawCursorRing(SpriteBatch sb, boolean wasDrawing, boolean panelPainted) {
         boolean started = false;
         Color old = new Color(sb.getColor());
         try {
+            com.megacrit.cardcrawl.core.GameCursor cursor =
+                    com.megacrit.cardcrawl.core.CardCrawlGame.cursor;
+            // Outside our filled surfaces the game has already drawn this exact cursor this frame;
+            // drawing it again would only darken its shadow. Re-draw it only where we covered it.
+            if (cursor == null) {
+                if (!sb.isDrawing()) {
+                    sb.begin();
+                    started = true;
+                }
+                drawCursorDots(sb);
+                return;
+            }
+            if (!cursorCovered(panelPainted)) {
+                return;
+            }
             if (!sb.isDrawing()) {
                 sb.begin();
                 started = true;
             }
-            float scale = Settings.scale;
-            float size = 3.0f * scale;
-            float gap = 9.0f * scale;
-            sb.setColor(1.0f, 0.95f, 0.35f, 0.95f);
-            for (int i = 0; i < 8; i++) {
-                double a = Math.PI * 2.0 * i / 8.0;
-                float px = InputHelper.mX + (float) Math.cos(a) * gap;
-                float py = InputHelper.mY + (float) Math.sin(a) * gap;
-                sb.draw(ImageMaster.WHITE_SQUARE_IMG, px - size * 0.5f, py - size * 0.5f, size, size);
-            }
+            cursor.render(sb);
         } catch (Throwable ignored) {
-            // a missing ring must never break the frame
+            // a missing cursor must never break the frame
         } finally {
             sb.setColor(old);
             if (started) {
                 sb.end();
             }
+        }
+    }
+
+    /**
+     * True when this overlay painted a filled rectangle under the pointer, so the game's cursor is
+     * hidden and has to be drawn again on top.
+     *
+     * <p>Checked against the same rectangles the renderer just used: the combat panel (expanded or
+     * collapsed), the route pills and grip, the out-of-combat advice band, the preview button, and
+     * the hidden tab. Text drawn without a background does not count -- the cursor shows through.
+     */
+    private static boolean cursorCovered(boolean panelPainted) {
+        float scale = Settings.scale;
+        if (!Hud.visible()) {
+            return insideRect(PanelLayout.hiddenTabRect(Settings.WIDTH, Settings.HEIGHT, scale));
+        }
+        if (panelPainted) {
+            float w = PanelLayout.width(scale);
+            float h = collapsed ? PanelLayout.collapsedHeight(scale) : PanelLayout.panelHeight(scale);
+            if (insideRect(new float[]{PanelLayout.x0(Settings.WIDTH, scale),
+                    PanelLayout.y0(Settings.HEIGHT, scale) - h, w, h})) {
+                return true;
+            }
+            for (int i = 0; i < pillBoxes.size(); i++) {
+                if (insideRect(pillBoxes.get(i))) {
+                    return true;
+                }
+            }
+            return handleRect != null && insideRect(handleRect);
+        }
+        if (ventureBandHeight > 0f) {
+            float x = PanelLayout.x0(Settings.WIDTH, scale);
+            float top = PanelLayout.y0(Settings.HEIGHT, scale);
+            if (insideRect(new float[]{x, top - ventureBandHeight,
+                    PanelLayout.width(scale), ventureBandHeight})) {
+                return true;
+            }
+        }
+        // The preview recommendation is text only, but it is still painted over the cursor.
+        if (previewTextRect != null && insideRect(previewTextRect)) {
+            return true;
+        }
+        return spirepilot.venture.PreviewSession.available()
+                && insideRect(previewRect(scale));
+    }
+
+    /**
+     * Fallback pointer for the (impossible in practice) case where the game has no cursor instance.
+     *
+     * <p>This is the 1.1.0 eight-dot ring, kept only so a failed lookup still leaves the player a
+     * visible pointer instead of none.
+     */
+    private static void drawCursorDots(SpriteBatch sb) {
+        if (ImageMaster.WHITE_SQUARE_IMG == null) {
+            return;
+        }
+        float scale = Settings.scale;
+        float size = 3.0f * scale;
+        float gap = 9.0f * scale;
+        sb.setColor(1.0f, 0.95f, 0.35f, 0.95f);
+        for (int i = 0; i < 8; i++) {
+            double a = Math.PI * 2.0 * i / 8.0;
+            float px = InputHelper.mX + (float) Math.cos(a) * gap;
+            float py = InputHelper.mY + (float) Math.sin(a) * gap;
+            sb.draw(ImageMaster.WHITE_SQUARE_IMG, px - size * 0.5f, py - size * 0.5f, size, size);
         }
     }
 

@@ -474,6 +474,11 @@ public final class PanelLayout {
         return -1;
     }
 
+    /** Height of the whole collapsed panel (tab + bar + action row). */
+    public static float collapsedHeight(float scale) {
+        return COLLAPSED_H * scale;
+    }
+
     /**
      * The whole collapsed panel: tab, bar, action row.
      *

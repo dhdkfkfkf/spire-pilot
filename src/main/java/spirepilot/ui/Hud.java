@@ -327,15 +327,13 @@ public final class Hud implements PostRenderSubscriber {
             if (enabled) {
                 try {
                     if (CardCrawlGame.mode == CardCrawlGame.GameMode.GAMEPLAY) {
-                        // 2.0.5 (player report): the map marker was drawn AFTER the advice band, so
-                        // its thick ring / 「建议走这里」 box covered the event text inside the band.
-                        // Draw the marker first; the band then paints on top of it.
-                        spirepilot.ui.Panel.renderMapMarker(sb,
-                                spirepilot.Gameplay.ventureMapMarker());
+                        // 2.0.9 (player report 2026-12-13): the map marker is no longer drawn here.
+                        // It now runs at the end of DungeonMapScreen.render (MapMarkerPatch), so the
+                        // event screen, the fade and the cursor sit above it instead of under it.
                         String venture = spirepilot.Gameplay.ventureHint();
-                        if (!venture.isEmpty()) {
-                            spirepilot.ui.Panel.renderVenture(sb, venture);
-                        }
+                        // Called even when empty: that is what resets the band's last drawn height,
+                        // which the cursor re-draw uses to know whether it covered the pointer.
+                        spirepilot.ui.Panel.renderVenture(sb, venture);
                         // 2.0.1: read-only preview sandbox button, below the panel on the map.
                         spirepilot.ui.Panel.renderPreview(sb);
                         // The band/button render after the game and cover its cursor; draw the ring
