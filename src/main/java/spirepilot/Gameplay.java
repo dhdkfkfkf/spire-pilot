@@ -5013,23 +5013,9 @@ public final class Gameplay {
         return values != null && i < values.length ? values[i] : "";
     }
     private static int intentDamage() {
-        int total = 0;
-        try {
-            ArrayList monsters = AbstractDungeon.getMonsters().monsters;
-            for (int i = 0; i < monsters.size(); ++i) {
-                int damage;
-                AbstractMonster monster = (AbstractMonster)monsters.get(i);
-                if (monster == null || monster.isDying || monster.isDeadOrEscaped() || monster.currentHealth <= 0 || (damage = monster.getIntentDmg()) <= 0) continue;
-                Field field = Reflect.find(AbstractMonster.class, "intentMultiAmt");
-                Object raw = field == null ? null : Reflect.get(field, monster);
-                int hits = raw instanceof Integer ? (Integer)raw : 0;
-                total += damage * (hits > 0 && hits <= 15 ? hits : 1);
-            }
-        }
-        catch (Throwable ignored) {
-            // a missing monster list means no incoming damage
-        }
-        return total;
+        // 2.0.11: one implementation, shared with the search's mid-turn risk pricing (Solver).
+        // The sandbox installs its own monster group, so the same call reads whichever board is up.
+        return spirepilot.search.IntentDamage.now();
     }
 
     private static int currentHp() {

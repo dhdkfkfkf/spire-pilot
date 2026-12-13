@@ -2025,6 +2025,7 @@ public final class Solver {
         choice.energy = Solver.energyNow();
         choice.powers = Solver.powersNow();
         choice.alive = Solver.aliveCount();
+        choice.incoming = IntentDamage.now();
         choice.looter = Solver.looterStanding();
         // B64: the engine's own death flag, not the HP number -- a corpse can be healed back above
         // zero (Bird Faced Urn), so hp alone "revived" a dead branch.
@@ -2275,6 +2276,8 @@ public final class Solver {
         Node node2 = node = new Node(world, new ArrayList<Action>(), n18, n18, 0, GameActionManager.turn, false, false, Solver.monsterCount(), 0, string);
         // B173: the root costs nothing by definition; every later node computes its own net.
         node2.netHpLoss = 0;
+        // 2.0.11: the best line that ends on a turn boundary, for the near-tie handoff below.
+        Node bestBoundary = null;
         ArrayList<Node> arrayList2 = new ArrayList<Node>();
         arrayList2.add(node);
         HashSet<String> hashSet = new HashSet<String>();
@@ -2345,8 +2348,15 @@ public final class Solver {
                             node4.actKind = action.actionClass;
                             node4.postHeal = choice2.postHeal;
                             node4.loot = choice2.loot;
+                            node4.block = choice2.block;
+                            node4.incoming = choice2.incoming;
                             node4.netHpLoss = Solver.netHpLoss(n20, growthHp, choice2.postHeal, n21);
                             node4.netHpValue = Solver.netHpValue(n20, growthHp, choice2.postHeal, n21);
+                            // 2.0.11: remember the best line that ends on a turn boundary.
+                            if (Solver.endsAtTurnBoundary(node4)
+                                    && (bestBoundary == null || n22 > bestBoundary.score)) {
+                                bestBoundary = node4;
+                            }
                             // B173 keeps the ranking alone: score already puts 1 HP at 2000 points and
                             // the board terms (monster HP / alive / block) only break near ties, so a
                             // line that killed more never buys back the HP a worse one already lost.
@@ -2608,6 +2618,11 @@ public final class Solver {
                         + " samples=" + Solver.promotionCostSamples()
                         + " budgetLeftMs=" + Math.max(0L, l - (System.currentTimeMillis() - l2)));
             }
+        }
+        // 2.0.11: the blocking path gets the same near-tie handoff as Session.finish -- a line that
+        // stops mid-turn with an unblocked hit loses to a boundary-ending line within one HP.
+        if (l > 0L && l < Long.MAX_VALUE / 4L) {
+            node2 = Solver.preferBoundaryLine(node2, bestBoundary);
         }
         n5 = 0;
         object2 = node2.path;
@@ -3329,6 +3344,124 @@ public final class Solver {
         return n + n2 * 4 + n3 * 40 + n4 * 150;
     }
 
+    /**
+     * 2.0.11 (player report 2026-12-13): the hit a terminal would take if the turn ended where it
+     * stands.
+     *
+     * <p>Every node is scored as if it were the end of the line, but a node that has not ended the
+     * turn still owes the enemy's attack. Without this term a line that spent all its energy on
+     * attacks scored as if the incoming damage never happened, so it beat a line that ended the turn
+     * with block -- and the player ate the hit.
+     *
+     * <p>The risk is {@code max(0, incoming - block)}: the damage the current intents would deal
+     * through the current block. A winning or already-dead line has no further turn; a line whose
+     * last action was an end turn has already paid. It is an estimate, not a simulation: powers that
+     * rewrite incoming damage (Intangible, Buffer, multi-hit modifiers on the monster side) are not
+     * modelled here, so it may over-price a protected turn. Over-pricing is the safe direction --
+     * it can only make the search prefer a line that finished its turn.
+     */
+    private static int endTurnRisk(Action action, Choice c) {
+        if (c == null || c.win || c.dead) {
+            return 0;
+        }
+        if (action == null || action.isEndTurn()) {
+            return 0;
+        }
+        return Math.max(0, c.incoming - c.block);
+    }
+
+    /**
+     * 2.0.11: the last action that closes a turn, or -1.
+     *
+     * <p>This is the boundary a partial plan is cut back to before delivery: a plan that stops
+     * inside a turn is not carried into that turn's middle, because the next solve then starts with
+     * the energy already spent. Trimming keeps every executable step inside a complete turn.
+     */
+    static int lastTurnBoundary(List<Action> path) {
+        if (path == null) {
+            return -1;
+        }
+        for (int i = path.size() - 1; i >= 0; i--) {
+            Action a = path.get(i);
+            if (a != null && a.isEndTurn()) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** True when the path ends with an end turn (or is a win, which has no next turn to close). */
+    private static boolean endsAtTurnBoundaryPath(List<Action> path, boolean win) {
+        if (win) {
+            return true;
+        }
+        return lastTurnBoundary(path) == (path == null ? -1 : path.size() - 1);
+    }
+
+    /**
+     * 2.0.11: true when this line ends where a new turn begins.
+     *
+     * <p>The old check was {@code turnAt > horizonRootTurn}, which only says "a later turn was
+     * reached" -- a card played in turn 3 has {@code turnAt=3} and passed as "finished a turn".
+     * The boundary is the last ACTION being an end turn (or a win).
+     */
+    private static boolean endsAtTurnBoundary(Node n) {
+        return n != null && endsAtTurnBoundaryPath(n.path, n.win);
+    }
+
+    /** 2.0.11: the end-turn hit this terminal would take (0 when it ends on a boundary or wins). */
+    private static int midTurnRisk(Node n) {
+        if (n == null || n.win || endsAtTurnBoundary(n)) {
+            return 0;
+        }
+        return Math.max(0, n.incoming - n.block);
+    }
+
+    /**
+     * 2.0.11: the score used to pick the DELIVERED line.
+     *
+     * <p>The raw {@code score} stays the beam's ruler: a mid-turn node may still be about to play
+     * its block, so charging the end-turn risk there pruned good branches (S285 caught the 20k
+     * control dropping from 9999951 to 9943942 when the risk was baked into every node). Delivery is
+     * different -- if the search stops at this node, the hit is real.
+     */
+    private static int deliveryScore(Node n) {
+        return n.score - midTurnRisk(n);
+    }
+
+    /**
+     * 2.0.11: swap a half-turn best line for the best boundary-ending line when they are within
+     * {@link #HALF_TURN_MARGIN} and the half turn would still take an end-turn hit.
+     *
+     * <p>A clearly better half turn is kept on purpose: its score already charged the hit, and
+     * {@link #finishLine} closes the turn before the handoff. This only breaks near ties in favour
+     * of a clean turn boundary, which is what the player asked for ("过渡到一个回合的一半").
+     */
+    private static Node preferBoundaryLine(Node best, Node boundary) {
+        if (best == null || best.win || boundary == null) {
+            return best;
+        }
+        int risk = Solver.midTurnRisk(best);
+        if (risk <= 0) {
+            return best;
+        }
+        int bestHonest = Solver.deliveryScore(best);
+        int boundaryHonest = Solver.deliveryScore(boundary);
+        if (Solver.shouldPreferBoundary(bestHonest, risk, boundaryHonest)) {
+            Log.info("plan: best line stopped mid-turn (" + risk + " HP at the end turn, delivery "
+                    + bestHonest + "); delivering the boundary line (" + boundaryHonest + ")");
+            return boundary;
+        }
+        Log.info("plan: half a turn kept (" + risk + " HP at the end turn, delivery " + bestHonest
+                + ", boundary line " + boundaryHonest + ")");
+        return best;
+    }
+
+    /** 2.0.11: the near-tie rule itself, shared with the gate so the margin cannot drift. */
+    static boolean shouldPreferBoundary(int bestScore, int risk, int boundaryScore) {
+        return risk > 0 && boundaryScore >= bestScore - HALF_TURN_MARGIN;
+    }
+
     private static int energyNow() {
         try {
             return AbstractDungeon.player == null ? 0 : AbstractDungeon.player.energy.energy;
@@ -3346,6 +3479,13 @@ public final class Solver {
             return 0;
         }
     }
+
+    /**
+     * 2.0.11: how much worse (in score points) a boundary-ending line may be and still be preferred
+     * over a half-turn line. 1 HP = 2000 points (JUDGMENT.md G5), so this is "within one HP": a
+     * clean handoff is worth a scratch, not a real loss of value.
+     */
+    static final int HALF_TURN_MARGIN = 2000;
 
     private static int score(int n, int n2, boolean bl, boolean bl2, int n3, int n4, int n5, int n6, int deathSaves) {
         return score(n, n2, bl, bl2, n3, n4, n5, n6, deathSaves, 0);
@@ -3591,6 +3731,45 @@ public final class Solver {
                                        int goldDelta, boolean looterLeft) {
         return Solver.score(hpLoss, potionHp, win, dead, layer, monsterHp, block, alive,
                 deathSaves, goldDelta, looterLeft);
+    }
+
+    /**
+     * 2.0.11 gate hook: the HP a terminal adds for ending the turn where it stands. An end-turn
+     * action already paid it; a winning line has no further turn; otherwise it is the incoming
+     * intent damage through the current block.
+     */
+    public static int endTurnRiskForTest(int incoming, int block, boolean endTurn, boolean win) {
+        Choice c = new Choice();
+        c.incoming = incoming;
+        c.block = block;
+        c.win = win;
+        Action a = endTurn ? Action.endTurn()
+                : Action.card(0, 0, 0, "Strike_R", "Strike_R", "", "Strike_R", "");
+        return Solver.endTurnRisk(a, c);
+    }
+
+    /**
+     * 2.0.11 gate hook: the delivery-time mid-turn risk of a terminal. A boundary-ending path and a
+     * win pay nothing; a card-path terminal pays {@code max(0, incoming - block)}.
+     */
+    public static int midTurnRiskForTest(int incoming, int block, boolean boundary, boolean win) {
+        java.util.ArrayList<Action> path = new java.util.ArrayList<Action>();
+        path.add(boundary ? Action.endTurn()
+                : Action.card(0, 0, 0, "Strike_R", "Strike_R", "", "Strike_R", ""));
+        Node n = new Node(null, path, 0, 0, 0, 0, win, false, 0, 0, "test");
+        n.incoming = incoming;
+        n.block = block;
+        return Solver.midTurnRisk(n);
+    }
+
+    /** 2.0.11 gate hook: the handoff rule -- prefer a boundary line only on a real hit and a near tie. */
+    public static boolean preferBoundaryForTest(int bestScore, int risk, int boundaryScore) {
+        return Solver.shouldPreferBoundary(bestScore, risk, boundaryScore);
+    }
+
+    /** 2.0.11 gate hook: the last end-turn index in a path, or -1. */
+    public static int lastTurnBoundaryForTest(java.util.List<Action> path) {
+        return Solver.lastTurnBoundary(path);
     }
 
     /**
@@ -4674,6 +4853,12 @@ public final class Solver {
         int powers;
         int alive;
         /**
+         * 2.0.11 (player report 2026-12-13): the damage the standing intents would deal if this
+         * turn ended now, read inside the node's world like {@link #block}. Used to price a
+         * half-turn terminal (see {@link Solver#endTurnRisk}). Multi-hit aware.
+         */
+        int incoming;
+        /**
          * B199: a fleeing thief (Looter/Mugger) still stands in THIS node. Read inside the node's
          * world like {@link #mhp} -- the B195 kill preference needs the child's fact, and the live
          * board the search runs against always still has the thief on it.
@@ -4772,6 +4957,12 @@ public final class Solver {
         int energy;
         int alive;
         int monsterHp;
+        /**
+         * 2.0.11: the damage the standing intents would deal if this turn ended now. A terminal
+         * score adds {@code max(0, incoming - block)} when the path has not ended the turn, so a
+         * half-turn line cannot look cheaper than the hit it is about to take.
+         */
+        int incoming;
         String outcome;
         /** m22600: post-combat heal this node's board would get; see {@link Choice#postHeal}. */
         int postHeal;
@@ -5249,6 +5440,34 @@ public final class Solver {
      * what makes the panel able to say "this is the whole fight, and you lose here" instead of
      * showing a line that stops with the boss alive (user m13104).
      */
+    /**
+     * 2.0.11: true when the installed board's only legal actions are end turns.
+     *
+     * <p>A screen still waiting, an incomplete action set, an empty set (a decided fight) and any
+     * playable card or potion all answer false. That is the only state in which an appended end
+     * turn may become executable: ending the turn is forced, not a guess.
+     */
+    private static boolean onlyEndTurnLeft() {
+        try {
+            if (!Legal.selectionActions().isEmpty()) {
+                return false;
+            }
+            ActionGenerationResult generated = Legal.actionsResult();
+            if (!generated.complete() || generated.actions.isEmpty()) {
+                return false;
+            }
+            for (int i = 0; i < generated.actions.size(); i++) {
+                Action a = generated.actions.get(i);
+                if (a != null && !a.isEndTurn()) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static java.util.List<Action> finishLine(World root, java.util.List<Action> path, int maxExtra) {
         java.util.ArrayList<Action> out = new java.util.ArrayList<Action>(path);
         World w = Solver.stateAfter(root, path);
@@ -5260,6 +5479,12 @@ public final class Solver {
         try {
             w.install();
             installed = true;
+            // 2.0.11: is ending the turn the ONLY legal continuation? Then this appended end turn
+            // is not a guess about the player's next decision -- it is the forced next step -- and
+            // the executor may take it, so the next solve starts at a fresh turn. When cards or
+            // potions are still playable the step stays display-only: the search stopped with plays
+            // left and the executor must re-solve rather than press end turn for the player.
+            boolean endTurnIsForced = Solver.onlyEndTurnLeft();
             for (int i = 0; i < maxExtra; i++) {
                 if (BossSplit.reached() || Driver.combatOver()) {
                     break;
@@ -5288,7 +5513,9 @@ public final class Solver {
                 // This end turn was never a search decision -- it is the display continuation that
                 // lets the panel say "the whole fight, and you lose here". Mark it so autopilot
                 // stops here instead of walking one appended end turn after another into the hit.
-                answered.padding = true;
+                // 2.0.11: except the first one when ending the turn is the only legal move -- that
+                // one closes the turn the plan stopped in and hands the next solve a fresh board.
+                answered.padding = !(endTurnIsForced && i == 0);
                 out.add(answered);
                 if (!settled.settled && !settled.awaitingSelection && !settled.refused) {
                     LINE_FINISHED.set(false);
@@ -5655,7 +5882,8 @@ public final class Solver {
          * default, means "to the end of the fight" -- and only ever SHRINKS when the clock runs out:
          * at 25% / 50% / 75% of the budget the search checks how many turns it has really finished
          * and narrows the promise to 3 -> 2 -> 1 turn if that depth has not been reached yet. Half a
-         * turn is not a rung; {@link #finish()} only delivers one past {@link #HALF_TURN_ACTIONS}.
+         * turn is not a rung; {@link #finish()} only prefers one when it is genuinely better, and
+         * closes the turn before handing over (see {@link Solver#lastTurnBoundary}).
          */
         private int horizonTurns;
         /**
@@ -5665,7 +5893,7 @@ public final class Solver {
          */
         private boolean stageAllowed;
         private int maxTurnSeen = Integer.MIN_VALUE;
-        /** 1.0.8 (C6, user): the best line that actually finished a turn, never a half-turn one. */
+        /** 1.0.8 (C6, user): the best line that ends on a turn boundary, never a half-turn one. */
         private Node bestTurnComplete;
         /**
          * 1.0.15 (user): the actions available in one turn at the root, the peak the sandbox saw, and
@@ -5676,8 +5904,6 @@ public final class Solver {
         private int actionsAtRoot = -1;
         private int maxActionsSeen = -1;
         private long handAllowanceMs;
-        /** Beyond this many actions in one turn a half-turn answer is acceptable: a full turn costs too much. */
-        private static final int HALF_TURN_ACTIONS = 20;
         private static final long HAND_MS_PER_CARD = 400L;
         private static final long HAND_EXTRA_MS = 6000L;
         private int horizonRootTurn;
@@ -6541,7 +6767,8 @@ public final class Solver {
                 // allowed to ask for less. At 25% / 50% / 75% of the budget the promise narrows to
                 // the turns that can still be finished -- 3, then 2, then 1 -- and only for a depth
                 // that has not been reached yet: a search ahead of the clock is never capped. Half a
-                // turn is not a rung here; finish() only delivers one past HALF_TURN_ACTIONS.
+                // turn is not a rung here; finish() prices its end-turn hit and prefers a boundary
+                // line on a near tie (HALF_TURN_MARGIN).
                 // m12550: a turn count the player picked is a promise, not a wish. The ladder below
                 // exists to turn a short CLOCK into a 3 -> 2 -> 1 promise for a player who asked for
                 // no particular depth ("walk the fight to the end" is the default, so the clock has
@@ -6573,13 +6800,15 @@ public final class Solver {
                 // 1.0.8 (C4): stop spending budget on a ranking that has stopped moving. Once the
                 // best line has crossed a turn boundary and six layers in a row found nothing
                 // better, more layers change the inputs the player never sees, not the advice.
+                // 2.0.11: "crossed a boundary" is the last action being an end turn; turnAt only
+                // says a later turn was reached, which a mid-turn card also does.
                 // Player-only (horizon 0 in a probe instance keeps the gates' exact behaviour).
                 if (this.horizonTurns > 0 && this.best != null) {
                     if (this.best.score > this.lastBestScore) {
                         this.lastBestScore = this.best.score;
                         this.staleLayers = 0;
                     } else if (++this.staleLayers >= CONVERGED_LAYERS
-                            && this.best.turnAt > this.horizonRootTurn) {
+                            && Solver.endsAtTurnBoundary(this.best)) {
                         this.reason = "converged";
                         this.done = true;
                         Log.info("converged: best score stayed " + this.best.score + " for "
@@ -6792,7 +7021,12 @@ public final class Solver {
                 // still charged once by netHpLoss/compareRoutes when the tiers are merged, so the
                 // final route ranking is unchanged in scale.
                 int n2Score = this.deferPotionCost ? 0 : n2;
-                int n3 = Solver.score(n2s, n2Score, choice.win, choice.dead, this.layer + 1, choice.mhp, choice.block, choice.alive, saves, choice.gold - this.startGold, choice.looter) + (choice.win ? Solver.lootPoints(choice.loot) : 0) + (choice.win ? Solver.healPoints(choice.postHeal) : 0) + (choice.win ? GrowthCredit.valueOf(arrayList) : 0);
+                int n3 = Solver.score(n2s, n2Score,
+                        choice.win, choice.dead, this.layer + 1, choice.mhp, choice.block,
+                        choice.alive, saves, choice.gold - this.startGold, choice.looter)
+                        + (choice.win ? Solver.lootPoints(choice.loot) : 0)
+                        + (choice.win ? Solver.healPoints(choice.postHeal) : 0)
+                        + (choice.win ? GrowthCredit.valueOf(arrayList) : 0);
                 Node node3 = new Node(choice.child, arrayList, n3, Solver.rankOf(n3, choice.block, choice.energy, choice.powers), n, GameActionManager.turn, choice.win, choice.dead, choice.monsters, saves, choice.digest);
                 if (this.twoPhase && choice.child == null) {
                     // Scored on the parent and undone; the kept subset gets a world at layer end.
@@ -6812,6 +7046,7 @@ public final class Solver {
                 node3.block = choice.block;
                 node3.energy = choice.energy;
                 node3.alive = choice.alive;
+                node3.incoming = choice.incoming;
                 node3.monsterHp = choice.mhp;
                 node3.outcome = Solver.outcomeTag(node, node3);
                 // 1.0.8 (C3): the turn the sandbox measured after this action, not the live game's.
@@ -6820,9 +7055,11 @@ public final class Solver {
                 if (node3.turnAt > this.maxTurnSeen) {
                     this.maxTurnSeen = node3.turnAt;
                 }
-                // 1.0.8 (C6, user): keep the best line that has really finished a turn. A plan cut in
+                // 1.0.8 (C6, user): keep the best line that really finished a turn. A plan cut in
                 // the middle of a turn reads like random play, so this is the line to fall back on.
-                if (node3.turnAt > this.horizonRootTurn
+                // 2.0.11: "finished a turn" is the last ACTION being an end turn. turnAt > root only
+                // says that a later turn was reached -- a card played in turn 3 has turnAt=3.
+                if (Solver.endsAtTurnBoundary(node3)
                         && (this.bestTurnComplete == null
                         || node3.score > this.bestTurnComplete.score)) {
                     this.bestTurnComplete = node3;
@@ -7177,23 +7414,14 @@ public final class Solver {
                         + (this.best == null ? "-" : String.valueOf(this.best.score)) + ", "
                         + this.nodes + " node(s) expanded)");
             }
-            // 1.0.8 (C6, user): never deliver half a turn. When the winning line stopped inside the
-            // current turn but a line that actually finished one exists, hand back that line: its
-            // actions cover a whole turn, which is the minimum the player asked to see.
-            // 1.0.15 (user): past 20 actions a whole turn costs more than it is worth, and half a turn
-            // is the honest answer -- so the substitution is skipped on purpose. 1.0.1 (user): this
-            // applies whenever a clock is running, not only when search.horizonTurns was set: "to the
-            // end" does not mean "half a turn is fine".
-            boolean halfTurnAllowed = this.maxActionsSeen >= HALF_TURN_ACTIONS;
-            if (!halfTurnAllowed && this.stageAllowed && this.best != null && !this.best.win
-                    && this.bestTurnComplete != null && this.horizonRootTurn >= 0
-                    && this.best.turnAt <= this.horizonRootTurn) {
-                Log.info("plan: best line stopped mid-turn; delivering the best line that finishes a turn");
-                this.best = this.bestTurnComplete;
-            } else if (halfTurnAllowed && this.best != null && this.horizonRootTurn >= 0
-                    && this.best.turnAt <= this.horizonRootTurn) {
-                Log.info("plan: half a turn delivered on purpose (" + this.maxActionsSeen
-                        + " actions in one turn)");
+            // 1.0.8 (C6, user): never deliver half a turn when a line that finishes one is just as
+            // good. 2.0.11: the score now charges the hit a half-turn terminal would take
+            // ({@link Solver#endTurnRisk}), so a boundary line that is genuinely better already IS
+            // best; what remains is the near tie, and that is the helper's job. The old "20 actions"
+            // exemption is gone -- it let exactly the long modded turns hand back a half turn with
+            // the energy already spent, which is the report this release fixes.
+            if (this.stageAllowed) {
+                this.best = Solver.preferBoundaryLine(this.best, this.bestTurnComplete);
             }
             boolean bl = false;
             List<Action> list = this.best.path;
@@ -7234,11 +7462,20 @@ public final class Solver {
             // losing line to the end of the battle here would undo that promise and spend exactly the
             // time the horizon exists to save, so the extension only happens while the promise still
             // is "to the end" (1.0.1: the default, until the clock narrows it).
-            if (!this.best.win && this.horizonTurns == 0 && list != null && !list.isEmpty()) {
-                java.util.List<Action> longer = Solver.finishLine(this.root, list, 8);
-                if (longer != null && longer.size() > list.size()) {
-                    list = longer;
-                    lineFinished = Boolean.TRUE.equals(LINE_FINISHED.get());
+            if (!this.best.win && list != null && !list.isEmpty()) {
+                // 1.0.8 (C5): with a horizon in force the promise is "the next few turns", so the
+                // line is not extended to the end of the battle (that would spend the time the
+                // horizon exists to save). 2.0.11: it IS closed with one end turn when the plan
+                // stopped inside a turn, so the handoff happens at a turn boundary. finishLine
+                // keeps that step display-only unless ending the turn is the only legal move.
+                int extra = this.horizonTurns == 0 ? 8
+                        : (Solver.endsAtTurnBoundaryPath(list, false) ? 0 : 1);
+                if (extra > 0) {
+                    java.util.List<Action> longer = Solver.finishLine(this.root, list, extra);
+                    if (longer != null && longer.size() > list.size()) {
+                        list = longer;
+                        lineFinished = Boolean.TRUE.equals(LINE_FINISHED.get());
+                    }
                 }
             }
             List<Step> list4;

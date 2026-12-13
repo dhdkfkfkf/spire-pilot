@@ -4489,8 +4489,13 @@ public final class Probe {
                 // old values were unreachable. With MathUtils.random now part of the fixture the
                 // values are reproducible twice in one JVM and across runs, so they are the right
                 // control for any further drift.
-                int[] expectedScore = {9999951, 9899952, 9995961};
-                int[] expectedBestAt = {13885, 18482, 9541};
+                // 2.0.10/2.0.11 re-baseline: the digest gained `em=` (base energy). The beam's
+                // near-tie noise is derived from the digest string (Node.lineNoise), so a digest
+                // field reshuffles which equal-scoring line a capped search lands on -- it is not a
+                // scoring regression (9302 improved from 9899952 to 9945959; the others moved a few
+                // HP the other way). The values below are the 2.0.11 20k control, reproduced twice.
+                int[] expectedScore = {9993957, 9945959, 9977971};
+                int[] expectedBestAt = {18401, 16145, 10087};
                 try {
                     for (int s = 0; s < seeds.length; s++) {
                         Synthetic.Spec spec = new Synthetic.Spec();
@@ -10132,6 +10137,81 @@ public final class Probe {
                             + " array=" + fArray + " nan=" + fNaN);
                 } catch (Throwable t) {
                     Probe.check(false, "S381 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+        Probe.core("S382 2.0.11: a half-turn terminal is charged the hit it is about to take",
+                new Runnable(){
+            @Override
+            public void run() {
+                // Player report 2026-12-14: the search spent all energy, stopped mid-turn, and the
+                // 50 incoming was nowhere in the score -- so the aggressive half turn beat a line
+                // that ended the turn with block. The terminal risk is incoming - block.
+                try {
+                    int open = spirepilot.search.Solver.endTurnRiskForTest(50, 0, false, false);
+                    int blocked = spirepilot.search.Solver.endTurnRiskForTest(50, 20, false, false);
+                    int afterEnd = spirepilot.search.Solver.endTurnRiskForTest(50, 0, true, false);
+                    int won = spirepilot.search.Solver.endTurnRiskForTest(50, 0, false, true);
+                    int nodeOpen = spirepilot.search.Solver.midTurnRiskForTest(50, 0, false, false);
+                    int nodeBoundary = spirepilot.search.Solver.midTurnRiskForTest(50, 0, true, false);
+                    int nodeWin = spirepilot.search.Solver.midTurnRiskForTest(50, 0, false, true);
+                    Probe.check(open == 50 && blocked == 30,
+                            "S382 an unfinished turn pays incoming through block", open + "/" + blocked);
+                    Probe.check(afterEnd == 0 && won == 0,
+                            "S382 an ended turn and a win pay nothing", afterEnd + "/" + won);
+                    Probe.check(nodeOpen == 50 && nodeBoundary == 0 && nodeWin == 0,
+                            "S382 the delivered half-turn node pays, a boundary or win does not",
+                            nodeOpen + "/" + nodeBoundary + "/" + nodeWin);
+                    // The raw node score stays the beam's ruler (S285 pins that); only the delivery
+                    // comparison subtracts this risk.
+                    int honestOpen = 1000000 - nodeOpen * 2000;
+                    int honestBoundary = 1000000 - nodeBoundary * 2000;
+                    Probe.check(honestOpen < honestBoundary,
+                            "S382 the charged terminal ranks below the boundary line",
+                            honestOpen + " vs " + honestBoundary);
+                    Log.info("  S382: open=" + open + " blocked=" + blocked + " afterEnd="
+                            + afterEnd + " win=" + won + " nodeOpen=" + nodeOpen
+                            + " nodeBoundary=" + nodeBoundary + " honest=" + honestOpen + "/"
+                            + honestBoundary);
+                } catch (Throwable t) {
+                    Probe.check(false, "S382 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+        Probe.core("S383 2.0.11: hand over at a turn boundary, and only on a near tie",
+                new Runnable(){
+            @Override
+            public void run() {
+                // The old C6 check was turnAt > horizonRootTurn, which a card played in turn 3 also
+                // satisfies; a mid-turn line was then reported as "finished a turn".
+                try {
+                    java.util.ArrayList<spirepilot.search.Action> path =
+                            new java.util.ArrayList<spirepilot.search.Action>();
+                    path.add(spirepilot.search.Action.card(0, 0, 0, "Strike_R", "Strike_R", "",
+                            "Strike_R", ""));
+                    int midOnly = spirepilot.search.Solver.lastTurnBoundaryForTest(path);
+                    path.add(spirepilot.search.Action.endTurn());
+                    int boundary = spirepilot.search.Solver.lastTurnBoundaryForTest(path);
+                    path.add(spirepilot.search.Action.card(0, 0, 0, "Defend_R", "Defend_R", "",
+                            "Defend_R", ""));
+                    int stillBoundary = spirepilot.search.Solver.lastTurnBoundaryForTest(path);
+                    boolean near = spirepilot.search.Solver.preferBoundaryForTest(
+                            100000, 50, 100000 - 2000);
+                    boolean far = spirepilot.search.Solver.preferBoundaryForTest(
+                            100000, 50, 100000 - 3 * 2000);
+                    boolean safe = spirepilot.search.Solver.preferBoundaryForTest(
+                            100000, 0, 100000);
+                    Log.info("  S383: midOnly=" + midOnly + " boundary=" + boundary
+                            + " still=" + stillBoundary + " near=" + near + " far=" + far
+                            + " safe=" + safe);
+                    Probe.check(midOnly == -1 && boundary == 1 && stillBoundary == 1,
+                            "S383 a boundary is the last end turn, not a later turn number",
+                            midOnly + "/" + boundary + "/" + stillBoundary);
+                    Probe.check(near && !far && !safe,
+                            "S383 prefer a boundary line only on a real hit and within one HP",
+                            near + "/" + far + "/" + safe);
+                } catch (Throwable t) {
+                    Probe.check(false, "S383 ran without throwing", String.valueOf(t));
                 }
             }
         });
