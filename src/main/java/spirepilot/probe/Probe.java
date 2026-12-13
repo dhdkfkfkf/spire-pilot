@@ -10283,6 +10283,180 @@ public final class Probe {
                 }
             }
         });
+        Probe.step("S386 2.0.15 audit: diversityOutcome / adaptiveBeam across 20 seeds", new Runnable(){
+            @Override
+            public void run() {
+                // S328/S330 only ran a handful of seeds; this is the audit measurement, not a gate:
+                // 20 seeds x F2/F4/F6(real deck) x two arms at the same 20k cap. It logs every row
+                // and a per-fixture summary (mean / worst / regression rate). No quality assertion
+                // is made here -- the report decides, and a real regression must not be hidden by
+                // re-baselining.
+                long[] seeds = new long[20];
+                for (int i = 0; i < seeds.length; i++) {
+                    seeds[i] = 9500L + i;
+                }
+                String[] fixtures = {"F2", "F4", "F6"};
+                String[] switches = {"diversityOutcome", "adaptiveBeam"};
+                for (int w = 0; w < switches.length; w++) {
+                    boolean diversity = w == 0;
+                    for (int f = 0; f < fixtures.length; f++) {
+                        String fixture = fixtures[f];
+                        int n = 0;
+                        int regressions = 0;
+                        long sumDelta = 0L;
+                        long minDelta = Long.MAX_VALUE;
+                        long worstSeed = -1;
+                        for (int s = 0; s < seeds.length; s++) {
+                            World root;
+                            if ("F2".equals(fixture)) {
+                                Synthetic.Spec spec = new Synthetic.Spec();
+                                spec.seed = seeds[s];
+                                spec.maxHealth = 80;
+                                spec.deck = new String[]{"Strike_R", "Strike_R", "Strike_R", "Strike_R",
+                                        "Defend_R", "Defend_R", "Defend_R", "Defend_R",
+                                        "Bash", "Shrug It Off"};
+                                spec.monsters = new String[]{
+                                        "com.megacrit.cardcrawl.monsters.exordium.Cultist",
+                                        "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                                Synthetic.build(spec, new Synthetic.SyntheticStep());
+                                spirepilot.drive.Driver.drain(4000, 800L);
+                                root = World.captureLive();
+                            } else {
+                                root = buildHardFixture(fixture, seeds[s]);
+                            }
+                            long t0 = System.currentTimeMillis();
+                            Solver.Result off = diversity
+                                    ? Probe.searchCappedDiversity(root, 20000, 120000L, false)
+                                    : Probe.searchCappedBeam(root, 20000, 120000L, false);
+                            int offScore = Solver.lastBestScoreForTest();
+                            int offAt = Solver.lastBestAtNodeForTest();
+                            long offMs = System.currentTimeMillis() - t0;
+                            long t1 = System.currentTimeMillis();
+                            Solver.Result on = diversity
+                                    ? Probe.searchCappedDiversity(root, 20000, 120000L, true)
+                                    : Probe.searchCappedBeam(root, 20000, 120000L, true);
+                            int onScore = Solver.lastBestScoreForTest();
+                            int onAt = Solver.lastBestAtNodeForTest();
+                            long onMs = System.currentTimeMillis() - t1;
+                            int delta = onScore - offScore;
+                            ++n;
+                            sumDelta += delta;
+                            if (delta < 0) {
+                                ++regressions;
+                            }
+                            if (delta < minDelta) {
+                                minDelta = delta;
+                                worstSeed = seeds[s];
+                            }
+                            Log.info("  S386 " + switches[w] + "|" + fixture + "|seed=" + seeds[s]
+                                    + "|off=" + offScore + "@" + offAt + "|on=" + onScore + "@" + onAt
+                                    + "|delta=" + delta + "|ms=" + offMs + "/" + onMs
+                                    + "|lines=" + (off == null ? "-" : String.valueOf(off.plan == null ? 0 : off.plan.size()))
+                                    + "/" + (on == null ? "-" : String.valueOf(on.plan == null ? 0 : on.plan.size())));
+                        }
+                        Log.info("  S386 SUMMARY " + switches[w] + "|" + fixture
+                                + "|n=" + n + "|meanDelta=" + (n == 0 ? 0 : sumDelta / n)
+                                + "|worstDelta=" + (n == 0 ? 0 : minDelta)
+                                + "|worstSeed=" + worstSeed + "|regressions=" + regressions
+                                + "|regressionRate=" + (n == 0 ? 0 : (100 * regressions / n)) + "%");
+                        Probe.check(n == seeds.length,
+                                "S386 " + switches[w] + "|" + fixture + " produced every row",
+                                "rows=" + n);
+                    }
+                }
+            }
+        });
+        Probe.core("S385 2.0.15: the settle comparison uses one digest profile on both sides",
+                new Runnable(){
+            @Override
+            public void run() {
+                // 2.0.14's fallback compared the execution LIVE digest against a SEARCH expected
+                // digest for hand-built / old steps (execDigest == null), so every relic counter,
+                // potion slot or orb amount read as a changed board. The pair must be exec/exec when
+                // the step has an execution digest, and search/search when it does not.
+                try {
+                    String[] execPair = spirepilot.Gameplay.settleProfilesForTest(
+                            "S hp=1", "E hp=1#counter", "S hp=2", "E hp=2#counter");
+                    String[] searchPair = spirepilot.Gameplay.settleProfilesForTest(
+                            "S hp=1", null, "S hp=2", "E hp=2#counter");
+                    String execExpected = spirepilot.mirror.Digest.stable("E hp=1#counter");
+                    String execNow = spirepilot.mirror.Digest.stable("E hp=2#counter");
+                    String searchExpected = spirepilot.mirror.Digest.stable("S hp=1");
+                    String searchNow = spirepilot.mirror.Digest.stable("S hp=2");
+                    Log.info("  S385 execPair=" + java.util.Arrays.toString(execPair)
+                            + " searchPair=" + java.util.Arrays.toString(searchPair));
+                    Probe.check(execPair[0].equals(execExpected) && execPair[1].equals(execNow),
+                            "S385 a step with an execution digest compares exec against exec", "");
+                    Probe.check(searchPair[0].equals(searchExpected) && searchPair[1].equals(searchNow),
+                            "S385 a step without one never mixes search with exec", "");
+                    Probe.check(!execPair[0].equals(searchExpected) || !execPair[1].equals(searchNow),
+                            "S385 the two profiles are actually different rulers", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S385 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+        Probe.core("S387 2.0.15: an unusable held answer stops the walk instead of idling",
+                new Runnable(){
+            @Override
+            public void run() {
+                // 2.0.12 defers the "route ran out" stop while a planned answer is held for an open
+                // screen, so the answer can be consumed. If that answer does not fit the screen (the
+                // live board diverged, the card left hand), nothing consumes it: the autopilot used
+                // to sit there with no plan and no action forever. It must stop with a reason.
+                try {
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9317L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Strike_R", "Strike_R", "Strike_R",
+                            "Strike_R"};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    spirepilot.drive.Driver.drain(4000, 800L);
+                    // Let the first tick latch "in combat"; a reset AFTER the build clears that
+                    // latch and the next tick turns the autopilot off before this gate sees it.
+                    Gameplay.tick();
+                    Gameplay.autopilotOnForTest();
+                    // A held answer that names a card this hand does not have: the picker is real,
+                    // the answer cannot be applied.
+                    Gameplay.holdAnswerForTest("Defend_R");
+                    AbstractDungeon.gridSelectScreen.open(
+                            AbstractDungeon.player.hand, 1, "S387", false);
+                    boolean open = false;
+                    long deadline = System.currentTimeMillis() + 5000L;
+                    while (System.currentTimeMillis() < deadline) {
+                        Gameplay.tick();
+                        if (spirepilot.drive.Driver.isAwaitingSelection()) {
+                            open = true;
+                        }
+                        if (open && Gameplay.planStateForTest().contains("autopilot=false")) {
+                            break;
+                        }
+                        Thread.sleep(50L);
+                    }
+                    String st = Gameplay.planStateForTest();
+                    Log.info("  S387 open=" + open + " " + st);
+                    Probe.check(open, "S387 the picker is really open for this gate", st);
+                    Probe.check(st.contains("autopilot=false") && (st.contains("选牌")
+                                    || st.contains("请你选")),
+                            "S387 an unusable held answer stops the walk with a reason", st);
+                    Probe.check(spirepilot.drive.Driver.isAwaitingSelection(),
+                            "S387 the screen is left to the player", st);
+                } catch (Throwable t) {
+                    Probe.check(false, "S387 ran without throwing", String.valueOf(t));
+                } finally {
+                    try {
+                        AbstractDungeon.closeCurrentScreen();
+                    } catch (Throwable ignored) {
+                        // the suite restores the world itself
+                    }
+                    spirepilot.drive.Driver.clearSelection();
+                    Gameplay.clearPendingForTest();
+                    Gameplay.reset();
+                }
+            }
+        });
 
         Probe.core("S362 2.0: the out-of-combat advice switch defaults on and can be turned off",
                 new Runnable(){

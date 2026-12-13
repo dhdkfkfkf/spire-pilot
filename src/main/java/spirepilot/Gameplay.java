@@ -122,6 +122,14 @@ public final class Gameplay {
     private static final List<spirepilot.ui.RouteRow> route;
     private static int stepTarget;
     private static int autopilotFailures;
+    /**
+     * 2.0.15 audit (S387): the plan ran out while a planned answer is still held for an open screen.
+     * 2.0.12's deferral keeps the autopilot on so the answer can be consumed; if the answer does
+     * not fit the screen, nothing would ever consume it. This marks when that state began, and the
+     * walk stops with a reason instead of idling forever.
+     */
+    private static long exhaustedSelectionSinceMs;
+    private static final long EXHAUSTED_SELECTION_MAX_MS = 2000L;
     private static boolean weakConfirmed;
     private static String vfxSweep;
     private static ContentOrigin.Status origin;
@@ -2360,8 +2368,22 @@ public final class Gameplay {
             // stop. Without this the held answer sat in pendingChoice while the autopilot stopped
             // with "路线已走完", which is exactly the "answer expired" symptom B158 removed.
             if (spirepilot.drive.Driver.isAwaitingSelection() && Gameplay.choiceScreenCount() > 0) {
+                long waitNow = now();
+                if (exhaustedSelectionSinceMs == 0L) {
+                    exhaustedSelectionSinceMs = waitNow;
+                }
+                if (waitNow - exhaustedSelectionSinceMs < EXHAUSTED_SELECTION_MAX_MS) {
+                    return;
+                }
+                // 2.0.15 audit (S387): the held answer does not fit the open screen, so nothing will
+                // ever consume it. Stop with a reason and leave the screen to the player instead of
+                // sitting here with the autopilot on and no plan.
+                exhaustedSelectionSinceMs = 0L;
+                Gameplay.stopAutopilot(
+                        "计划已走完，选牌屏里的计划答案用不上；请你选，选完点「自动」继续");
                 return;
             }
+            exhaustedSelectionSinceMs = 0L;
             // m16202-2: 计算完就冻结。A plan that ran out is done, win line or not: searching again
             // on our own is exactly what read as "打几个回合它又自己算了一次". The player's 计算 is the
             // only thing that starts a new route now.
@@ -2586,6 +2608,7 @@ public final class Gameplay {
     }
 
     public static void reset() {
+        exhaustedSelectionSinceMs = 0L;
         // A new run/gate has its own room-cost history; stale averages must not leak into it.
         MAP_TURNS.clear();
         MAP_MS.clear();
@@ -5039,6 +5062,7 @@ public final class Gameplay {
         autopilot = false;
         autoplayArmed = false;
         nextActionAtMs = 0L;
+        exhaustedSelectionSinceMs = 0L;
         status = reason;
         stopNote = reason;
         Log.warn("autopilot stopped: " + reason);
@@ -6720,16 +6744,22 @@ public final class Gameplay {
             return;
         }
         Solver.Step step = pending;
-        // 2.0.13: compare the EXECUTION profile here, not the search key. The search digest
-        // annotates a temporary `costForTurn` on a card that just went to the discard pile; the live
-        // game and a sandbox copy can clear it at different moments, so the settle check below read
-        // "X=…(0)" as a changed board and stopped (半自动) or re-solved in a loop (全自动). The
-        // execution digest is a superset of the search one (potion slots, relic counters, orbs) and
-        // now leaves that outside-hand temporary cost out; use it on both sides.
-        String execNow = Digest.ofCurrentForExecution();
-        String digestNow = execNow;
-        String stableNow = Digest.stable(execNow);
-        String stableExpected = Digest.stable(step.execDigest != null ? step.execDigest : step.digest);
+        // 2.0.15 audit fix: compare LIKE WITH LIKE. When the step carries an execution digest
+        // (every step the replay walk builds) both sides use the execution profile; when it does not
+        // (a hand-built test Result, an old cached Result -- the Step doc says the executor skips
+        // the check there), both sides use the search digest. 2.0.13/14 compared the execution live
+        // digest against a search expected digest on the fallback path, so any extras difference
+        // (relic counter, potion slot, orb amount) or temporary cost read as "the board changed".
+        //
+        // The execution profile is the right ruler here for real steps: it is a superset of the
+        // search one, and it leaves a discarded card's transient costForTurn out (the live game and
+        // a sandbox copy clear it at different moments -- the 2.0.14 report).
+        boolean execProfile = step.execDigest != null;
+        String execNow = execProfile ? Digest.ofCurrentForExecution() : null;
+        String searchNow = execProfile ? null : Digest.ofCurrent();
+        String digestNow = execProfile ? execNow : searchNow;
+        String stableNow = Digest.stable(digestNow);
+        String stableExpected = Digest.stable(execProfile ? step.execDigest : step.digest);
         // B85: an end turn that ENDED THE FIGHT can never match the planned digest -- the room is
         // gone and the monster turn the line predicted never runs -- so the drift path below would
         // sit in its settle window while the panel clears the finished fight out from under the
@@ -6785,7 +6815,7 @@ public final class Gameplay {
                     : (rngDiff ? "随机位置与计划不同"
                             : Digest.firstDifference(
                                     step.execDigest != null ? step.execDigest : step.digest,
-                                    execNow));
+                                    digestNow));
             Log.warn("step " + (Gameplay.step + 1) + " diverged from the plan: kind="
                     + divergedKind + " first=" + divergedWhy
                     + " rng=" + (rngDiff ? "DIFFERS" : "same"));
@@ -7099,6 +7129,7 @@ public final class Gameplay {
         }
         autopilot = true;
         autopilotFailures = 0;
+        exhaustedSelectionSinceMs = 0L;
         // A fresh autopilot run starts with one beat of delay too, otherwise the first card is
         // already gone by the time the player looks at the panel.
         nextActionAtMs = AutoPace.nextAt(now(), AutoPace.delayMs());
@@ -7467,6 +7498,21 @@ public final class Gameplay {
     /** Probe hook: the brake counter, so a gate can prove it stops instead of looping forever. */
     public static int autoReplansForTest() {
         return autoReplans;
+    }
+
+    /**
+     * 2.0.15 audit gate (S385): the (expected, live) stable pair the settle check compares.
+     *
+     * <p>The pair must use ONE profile on both sides: execution when the step carries an
+     * {@code execDigest}, search when it does not. Mixing them (the 2.0.14 fallback) reads every
+     * relic counter / potion slot / orb amount as a changed board for hand-built or old steps.
+     */
+    public static String[] settleProfilesForTest(String stepDigest, String execDigest,
+                                                 String searchNow, String execNow) {
+        boolean execProfile = execDigest != null;
+        return new String[]{
+                Digest.stable(execProfile ? execDigest : stepDigest),
+                Digest.stable(execProfile ? execNow : searchNow)};
     }
 
     /**

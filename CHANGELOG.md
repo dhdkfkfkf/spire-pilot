@@ -12,6 +12,16 @@ Spire Pilot 的完整版本历史。**每个版本只做一件事**，写清改�
 
 ## 2.0 — 战斗外的副驾驶
 
+### 2.0.15 — settle 比较按 Step 的 digest 成对选 profile
+
+- **审计发现**：2.0.14 对 `execDigest == null` 的 Step（手搓 Result、旧缓存）用「执行 live vs 搜索 expected」比较，
+  任何药水槽/遗物计数/球数量差异都会被判「局面已变」；Step 文档本来说这种情况应跳过执行检查。
+- **改法**：按 Step 是否带 `execDigest` 成对选择——有则 exec/exec，无则 search/search；`divergedWhy` 同源。
+  真实 Step 的语义不变（仍是执行 profile），搜索 key 依旧不动。
+- **门禁**：S385 钉住两种配对；S386 为 20 seed × F2/F4/F6 × diversityOutcome/adaptiveBeam 的审计测量（不计入 core）。
+- **审计附带**：计划走完且选牌屏拿着一个**用不上**的计划答案时，2.0.12 的延迟停止会让自动出牌一直空转。
+  现在超过 2 秒仍未消费就停下并说明原因（S387），屏幕留给玩家。
+
 ### 2.0.14 — settle 检查改用执行 profile（2.0.13 只修了一半）
 
 - **现象**：2.0.13 之后同样的 `X=…(0)` 报错仍在。
