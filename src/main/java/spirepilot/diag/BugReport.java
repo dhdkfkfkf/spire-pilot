@@ -193,6 +193,11 @@ public final class BugReport {
         }
     }
 
+    /** Test hook (S254): the version line the bundle writes, without pinning a version string. */
+    public static String versionForTest() {
+        return modVersion();
+    }
+
     /** The live fight, reduced to what a reader needs to reproduce it. */
     private static String state() {
         StringBuilder b = new StringBuilder();

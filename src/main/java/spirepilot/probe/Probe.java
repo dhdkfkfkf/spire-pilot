@@ -4863,10 +4863,13 @@ public final class Probe {
                 // arms now reproduce S289's rows exactly in-process (verified seed by seed), and
                 // the values are stable once Synthetic isolates the fixture (selection screens,
                 // per-combat counters, VFX lists, spec-seeded RNG).
+                // 2.0.11 re-baseline: `em=` in the digest changes the beam's tie-break noise, so
+                // the same capped search expands a different number of nodes before it settles.
+                // Scores and steps are unchanged; only the node counts moved.
                 int[] expOnScore = {9999997, 9999998, 9999997};
-                int[] expOnNodes = {20, 5, 17};
+                int[] expOnNodes = {17, 5, 17};
                 int[] expOffScore = {10005993, 10005996, 10005995};
-                int[] expOffNodes = {3646, 7022, 4653};
+                int[] expOffNodes = {3255, 5826, 5639};
                 int[] expOffSteps = {7, 4, 5};
                 try {
                     for (int s = 0; s < seeds.length; s++) {
@@ -4947,13 +4950,12 @@ public final class Probe {
                 // These control values are 局外:不计 values recorded with the 1.8 5 HP slack.
                 spirepilot.search.GrowthBook.overrideCountingForTest(Boolean.FALSE);
                 Limits.setAdaptiveSlackHpForTest(Integer.valueOf(5));
-                // 1.9 re-baseline: the 1.7.2 controls no longer describe this search (the same
-                // drift as S285's). These are S285's reproducible 20k values for the same fixture
-                // and cap, verified with the fixture-state resets in Synthetic (selection screens,
-                // per-combat counters, VFX lists) and the spec-seeded MathUtils stream.
-                int[] expScore = {9999951, 9899952, 9995961};
+                // 2.0.11 re-baseline: same control as S285 -- the digest gained `em=`, which feeds
+                // the beam's near-tie noise, so a capped search lands on a different equal-scoring
+                // line. These are the 20k 2.0.11 values for the same fixture and cap.
+                int[] expScore = {9993957, 9945959, 9977971};
                 // S291 Part D: these three values are S285's bestAt (nodes-at-best), NOT total nodes.
-                int[] expBestAt = {13885, 18482, 9541};
+                int[] expBestAt = {18401, 16145, 10087};
                 World a = null;
                 World b = null;
                 try {
@@ -7015,6 +7017,10 @@ public final class Probe {
                                     .contains("basemod.BaseMod#MAX_HAND_SIZE"),
                             "S310 the hand cap is in the static mirror (not a hardcoded 10)",
                             "mirror owns basemod.BaseMod#MAX_HAND_SIZE");
+                    if (!Probe.classPresent("zixiu.character.ZixiuEnums")) {
+                        Probe.check(true, "zixiu is not loaded here (the character half is skipped)", "");
+                        return;
+                    }
                     Object zixiuEnum = Class.forName("zixiu.character.ZixiuEnums")
                             .getField("ZIXIU").get(null);
                     Gameplay.reset();
@@ -7960,6 +7966,10 @@ public final class Probe {
             @Override
             public void run() {
                 try {
+                    if (!Probe.classPresent("zixiu.character.ZixiuEnums")) {
+                        Probe.check(true, "zixiu is not loaded here (S320 skipped)", "");
+                        return;
+                    }
                     if (spirepilot.mirror.ModStatics.resolve(
                             "com.megacrit.cardcrawl.monsters.beyond.AwakenedOne") == null) {
                         Probe.check(true, "the Awakened One is not reachable here (skipped)", "");
@@ -8052,6 +8062,10 @@ public final class Probe {
             @Override
             public void run() {
                 try {
+                    if (!Probe.classPresent("zixiu.character.ZixiuEnums")) {
+                        Probe.check(true, "zixiu is not loaded here (S321 skipped)", "");
+                        return;
+                    }
                     if (spirepilot.mirror.ModStatics.resolve(
                             "com.megacrit.cardcrawl.monsters.beyond.AwakenedOne") == null) {
                         Probe.check(true, "the Awakened One is not reachable here (skipped)", "");
@@ -8150,6 +8164,10 @@ public final class Probe {
             @Override
             public void run() {
                 try {
+                    if (!Probe.classPresent("zixiu.character.ZixiuEnums")) {
+                        Probe.check(true, "zixiu is not loaded here (S322 skipped)", "");
+                        return;
+                    }
                     if (spirepilot.mirror.ModStatics.resolve(
                             "com.megacrit.cardcrawl.monsters.beyond.AwakenedOne") == null) {
                         Probe.check(true, "the Awakened One is not reachable here (skipped)", "");
@@ -8227,6 +8245,10 @@ public final class Probe {
             @Override
             public void run() {
                 try {
+                    if (!Probe.classPresent("zixiu.character.ZixiuEnums")) {
+                        Probe.check(true, "zixiu is not loaded here (S323 skipped)", "");
+                        return;
+                    }
                     if (spirepilot.mirror.ModStatics.resolve(
                             "com.megacrit.cardcrawl.monsters.beyond.AwakenedOne") == null) {
                         Probe.check(true, "the Awakened One is not reachable here (skipped)", "");
@@ -12026,9 +12048,14 @@ public final class Probe {
                 spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
                 spec.relics = new String[]{"Burning Blood"};
                 Synthetic.build(spec, new Synthetic.SyntheticStep());
+                // 2.0.11 gate fix: the search waits while a living monster still shows intent DEBUG;
+                // roll the fixture first (same as S62/S171), or the press only queues.
+                Probe.rollIntents();
                 // Leave some HP missing, or the post-combat bound is capped to zero and the row is empty.
                 com.megacrit.cardcrawl.dungeons.AbstractDungeon.player.currentHealth = 70;
                 Gameplay.reset();
+                try { AbstractDungeon.actionManager.update(); } catch (Throwable ignored) { }
+                Gameplay.tick();
                 Gameplay.startQuickSolve();
                 long deadline = System.currentTimeMillis() + 60000L;
                 while (!Gameplay.advanceQuickForTest(10L) && System.currentTimeMillis() < deadline) {
@@ -13943,6 +13970,10 @@ Probe.step("S47 a dead-end search says so, and a boss room doubles the budget (B
                 spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
                 Synthetic.build(spec, new Synthetic.SyntheticStep());
                 Gameplay.reset();
+                // 2.0.11 gate update: the pause assertion is the 半自动 rule. 全自动 deliberately
+                // re-solves a diverged plan and keeps autopilot on, so pin the mode rather than
+                // inheriting whatever the player's settings left behind.
+                Gameplay.setAutoModeForTest(Gameplay.MODE_HALF);
                 // The first tick after a fresh fight latches "in combat" and clears the slate
                 // (Gameplay.java: inCombat transition). Let it happen before the plan is installed,
                 // otherwise the gate is really testing that reset path, not the pause.
@@ -13983,7 +14014,11 @@ Probe.step("S47 a dead-end search says so, and a boss room doubles the budget (B
                 String missing = Gameplay.planStateForTest();
                 boolean keptPlan = missing.indexOf("plan=-") < 0;
                 boolean paused = missing.indexOf("autopilot=false") >= 0;
-                boolean said = missing.indexOf("\u8ba1\u5212\u5df2\u4fdd\u7559") >= 0;
+                // 2.0.11 gate update: the P0 execution audit reports a pre-step board change as
+                // "计划已失效（第 N 步之前局面已变…）" and keeps the plan object; B77's older wording
+                // was "计划已保留". Either phrase means the plan survived and the walk paused.
+                boolean said = missing.contains("计划已保留") || missing.contains("计划已失效")
+                        || missing.contains("局面与计划不一致");
                 Log.info("  S127 missing: id=" + cardId + " cards=" + dropped + " " + missing);
                 Probe.check(keptPlan && paused && said,
                         "a card that is not in hand pauses the autopilot and keeps the plan",
@@ -18942,6 +18977,18 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                     installed = false;
                     Driver.end();
                     Gameplay.startQuickSolve(false);
+                    // 2.0.11 gate fix: the picker was answered and the world uninstalled, so this is
+                    // a fresh press on a settled board; roll intents and give the sliced search a
+                    // frame, or the press only queues and both counters read -1.
+                    Probe.rollIntents();
+                    Gameplay.tick();
+                    for (int i = 0; i < 200 && !Gameplay.engineSettledForTest(); i++) {
+                        AbstractDungeon.actionManager.update();
+                    }
+                    for (int i = 0; i < 50 && Gameplay.quickNodesForTest() < 0
+                            && Gameplay.quickElapsedForTest() < 0; i++) {
+                        Gameplay.advanceQuickForTest(5L);
+                    }
                     Probe.check(Gameplay.quickNodesForTest() >= 0 || Gameplay.quickElapsedForTest() >= 0,
                             "a press on 计算 starts the search while the screen is open",
                             "nodes=" + Gameplay.quickNodesForTest() + " elapsed=" + Gameplay.quickElapsedForTest());
@@ -19813,6 +19860,9 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                             java.util.Arrays.asList(sel),
                             new int[]{com.megacrit.cardcrawl.actions.GameActionManager.turn},
                             new int[]{com.megacrit.cardcrawl.dungeons.AbstractDungeon.player.currentHealth});
+                    // 2.0.11 gate fix (B226): the cache now refuses a half line; a hand-built result
+                    // must say the line reaches the end of the fight.
+                    plan.lineFinished = true;
                     boolean fitsOpen = spirepilot.Gameplay.cacheFitsForTest(plan);
                     com.megacrit.cardcrawl.dungeons.AbstractDungeon.closeCurrentScreen();
                     opened = false;
@@ -20677,8 +20727,13 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                                 "a finished line carries its own net HP",
                                 "netA=" + storedA + " netB=" + storedB);
                         // Deliberately contradict the raw loss: the merge must follow the net one.
+                        // 2.0.11 gate update (B216): the merge reads the SIGNED netHpValue; setting
+                        // only the older netHpLoss left both sides at their search value and the
+                        // comparison had nothing to say.
                         a.netHpLoss = 1;
                         b.netHpLoss = 5;
+                        a.netHpValue = 1;
+                        b.netHpValue = 5;
                         boolean aWins = spirepilot.search.Solver.betterForTest(a, b);
                         boolean bWins = spirepilot.search.Solver.betterForTest(b, a);
                         Log.info("  S233 merge: rawA=" + a.hpLoss + " rawB=" + b.hpLoss
@@ -21902,9 +21957,13 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                     Probe.check(entries.get("settings.txt").contains("autoplayDelayMs"),
                             "S254 the settings file is copied, not stubbed",
                             entries.get("settings.txt"));
-                    Probe.check(entries.get("info.txt").contains("mod version: 1."),
+                    // 2.0.x gate fix: the old check pinned "mod version: 1." and went red the moment
+                    // the mod reached 2.0. Ask the same resource the bundle writes instead.
+                    String version = spirepilot.diag.BugReport.versionForTest();
+                    Probe.check(!version.isEmpty() && !"?".equals(version)
+                                    && entries.get("info.txt").contains("mod version: " + version),
                             "S254 the bundle names OUR version, not another mod's manifest",
-                            entries.get("info.txt"));
+                            "expected=" + version + " info=" + entries.get("info.txt"));
                 } catch (Throwable t) {
                     Probe.check(false, "S254 ran without throwing", String.valueOf(t));
                 } finally {
@@ -27532,8 +27591,17 @@ private static void s78Write(File file, String text, long modified) {
      * {@code Gameplay.intentsUnrolled()} then queues each solve for up to INTENT_WAIT_MAX_MS -- a
      * shape live play never has. Gates that measure "the solve started at once" roll first.
      */
-    private static void rollIntents() {
+    /** True when an optional content mod's class is on the classpath (a gate must skip, not fail). */
+    private static boolean classPresent(String name) {
         try {
+            Class.forName(name);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static void rollIntents() {        try {
             com.megacrit.cardcrawl.rooms.AbstractRoom room = AbstractDungeon.getCurrRoom();
             if (room == null || room.monsters == null || room.monsters.monsters == null) {
                 return;

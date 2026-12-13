@@ -5307,8 +5307,11 @@ public final class Gameplay {
                 divergedKind = "PRE";
                 divergedWhy = "第 " + (Gameplay.step + 1) + " 步之前局面已变（"
                         + Digest.firstDifference(step.preExecDigest, liveExec) + "）";
-                status = "计划已失效（" + divergedWhy + "）；点「计算」重算";
-                Log.warn("pre-step digest mismatch: " + divergedWhy);
+                // 2.0.12: this used to set a status and return, leaving the autopilot ON and
+                // retrying an invalid step. Go through the one divergence path instead: it may
+                // re-anchor to a later step, 全自动 re-solves, 半自动 stops with the reason -- the
+                // plan object is kept either way (B77).
+                Gameplay.recoverDivergedPlan();
                 return false;
             }
         }
