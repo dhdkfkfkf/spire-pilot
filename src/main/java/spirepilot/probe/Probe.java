@@ -10057,6 +10057,84 @@ public final class Probe {
                 }
             }
         });
+        Probe.core("S381 2.0.10: a static root's fingerprint hashes values, not object identity",
+                new Runnable(){
+            @Override
+            public void run() {
+                // Player report 2026-12-13 (风云 character): the plan's "sc=Fengyun#202f…" and the
+                // live "sc=Fengyun#5a2c…" differed before step 1. AbstractPlayer has a field named
+                // "energy" (one of STATE_NAMES) that holds an EnergyManager OBJECT; String.valueOf
+                // printed its identity hash, and the sandbox copy is a different instance.
+                try {
+                    class Energy {
+                        int energy = 3;
+                        int energyMaster = 3;
+                    }
+                    class Holder {
+                        int currentHealth = 7;
+                        Energy energy = new Energy();
+                        Object hp = Double.NaN;
+                        Object block = null;
+                        int[] gold = {1, 2};
+                    }
+                    Holder a = new Holder();
+                    Holder b = new Holder();
+                    String fa = spirepilot.mirror.StaticEntities.fingerprint(a);
+                    String fb = spirepilot.mirror.StaticEntities.fingerprint(b);
+                    Probe.check(fa.equals(fb),
+                            "S381 equal values in a different object hash the same", fa + " vs " + fb);
+
+                    b.energy.energy = 4;
+                    String fEnergy = spirepilot.mirror.StaticEntities.fingerprint(b);
+                    Probe.check(!fa.equals(fEnergy),
+                            "S381 a value INSIDE a state object still changes the fingerprint",
+                            fa + " vs " + fEnergy);
+
+                    Holder c = new Holder();
+                    c.block = "x";
+                    String fNull = spirepilot.mirror.StaticEntities.fingerprint(c);
+                    Probe.check(!fa.equals(fNull),
+                            "S381 null -> non-null changes the fingerprint", fa + " vs " + fNull);
+
+                    Holder d = new Holder();
+                    d.gold = new int[]{1, 3};
+                    String fArray = spirepilot.mirror.StaticEntities.fingerprint(d);
+                    Probe.check(!fa.equals(fArray),
+                            "S381 array contents are hashed", fa + " vs " + fArray);
+
+                    Holder e = new Holder();
+                    e.hp = 1.0;
+                    String fNaN = spirepilot.mirror.StaticEntities.fingerprint(e);
+                    Probe.check(!fa.equals(fNaN),
+                            "S381 NaN and a number differ", fa + " vs " + fNaN);
+
+                    Holder f = new Holder();
+                    f.block = java.util.Arrays.asList(Integer.valueOf(1), Integer.valueOf(2));
+                    String fList = spirepilot.mirror.StaticEntities.fingerprint(f);
+                    Holder g = new Holder();
+                    g.block = java.util.Arrays.asList(Integer.valueOf(1), Integer.valueOf(3));
+                    String fList2 = spirepilot.mirror.StaticEntities.fingerprint(g);
+                    Probe.check(!fList.equals(fList2),
+                            "S381 collection contents are hashed", fList + " vs " + fList2);
+
+                    Holder h = new Holder();
+                    h.block = new java.util.HashSet<Integer>(
+                            java.util.Arrays.asList(Integer.valueOf(1), Integer.valueOf(2)));
+                    Holder i = new Holder();
+                    i.block = new java.util.HashSet<Integer>(
+                            java.util.Arrays.asList(Integer.valueOf(2), Integer.valueOf(1)));
+                    Probe.check(spirepilot.mirror.StaticEntities.fingerprint(h).equals(
+                                    spirepilot.mirror.StaticEntities.fingerprint(i)),
+                            "S381 a set's iteration order is not part of the value",
+                            spirepilot.mirror.StaticEntities.fingerprint(h) + " vs "
+                                    + spirepilot.mirror.StaticEntities.fingerprint(i));
+                    Log.info("  S381: base=" + fa + " energy=" + fEnergy + " null=" + fNull
+                            + " array=" + fArray + " nan=" + fNaN);
+                } catch (Throwable t) {
+                    Probe.check(false, "S381 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
 
         Probe.core("S362 2.0: the out-of-combat advice switch defaults on and can be turned off",
                 new Runnable(){

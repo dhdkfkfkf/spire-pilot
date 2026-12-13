@@ -533,7 +533,7 @@ public final class StaticEntities {
                     continue;
                 }
                 try {
-                    h = mix(h, String.valueOf(fs[i].get(v)));
+                    h = mix(h, stateValue(fs[i].get(v)));
                 } catch (Throwable ignored) {
                     h = mix(h, "?");
                 }
@@ -548,6 +548,137 @@ public final class StaticEntities {
             h = mix(h, String.valueOf(((AbstractPower) v).amount));
         }
         return name + '#' + Long.toHexString(h);
+    }
+
+    /**
+     * How deep the value hash follows an object's fields.
+     *
+     * <p>A {@link #STATE_NAMES} field is numeric in the engine, but not everywhere: the player's
+     * {@code energy} is an {@code EnergyManager} holding two ints. One level covers it, a second
+     * covers a mod wrapper around it; anything deeper contributes its type name instead.
+     */
+    private static final int VALUE_DEPTH = 2;
+
+    /** Upper bound on the values one state field may contribute (a graph field cannot stall a capture). */
+    private static final int VALUE_NODES = 64;
+
+    /**
+     * A state field's value as hashed text, by VALUE, never by identity.
+     *
+     * <p>2.0.10 (player report 2026-12-13): {@code AbstractPlayer} has a field named {@code energy}
+     * (one of {@link #STATE_NAMES}) that holds an {@code EnergyManager} OBJECT. The old
+     * {@code String.valueOf} printed its identity hash; the cloner allocates a new
+     * {@code EnergyManager} for the sandbox copy, so the plan's {@code sc=Fengyun#202f6c76…} could
+     * never equal the live {@code sc=Fengyun#5a2cd801…} and every plan stopped before step 1.
+     *
+     * <p>Objects are now hashed structurally -- their fields' values, recursively, bounded by
+     * {@link #VALUE_DEPTH}/{@link #VALUE_NODES} and with an identity set to break cycles. Arrays
+     * keep their order; {@code Set}s and {@code Map}s are sorted, because their iteration order can
+     * depend on the very identity hashes this class must not see. Engine/plumbing classes
+     * ({@link #skip(Class)}) and values past the bounds contribute their type name: the fingerprint
+     * stays a state fingerprint, not a complete serialization.
+     */
+    private static String stateValue(Object v) {
+        if (v == null) {
+            return "null";
+        }
+        StringBuilder sb = new StringBuilder();
+        Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+        valueInto(sb, v, 1, seen, new int[]{VALUE_NODES});
+        return sb.toString();
+    }
+
+    private static void valueInto(StringBuilder sb, Object v, int depth, Set<Object> seen,
+                                  int[] budget) {
+        if (v == null) {
+            sb.append("null");
+            return;
+        }
+        Class<?> c = v.getClass();
+        if (c.isEnum()) {
+            sb.append(((Enum<?>) v).name());
+            return;
+        }
+        if (v instanceof Number || v instanceof Boolean || v instanceof Character
+                || v instanceof CharSequence) {
+            // Double.NaN / -0.0 / a Long all keep a stable text; no identity involved.
+            sb.append(String.valueOf(v));
+            return;
+        }
+        if (budget[0]-- <= 0) {
+            sb.append(c.getName());
+            return;
+        }
+        if (c.isArray()) {
+            int len = Array.getLength(v);
+            sb.append(c.getName()).append('[');
+            for (int i = 0; i < len; i++) {
+                if (i > 0) {
+                    sb.append(',');
+                }
+                valueInto(sb, Array.get(v, i), depth, seen, budget);
+            }
+            sb.append(']');
+            return;
+        }
+        if (v instanceof Collection) {
+            boolean unordered = v instanceof Set;
+            List<String> parts = new ArrayList<String>();
+            for (Object e : (Collection<?>) v) {
+                StringBuilder one = new StringBuilder();
+                valueInto(one, e, depth, seen, budget);
+                parts.add(one.toString());
+            }
+            if (unordered) {
+                Collections.sort(parts);
+            }
+            sb.append(c.getName()).append('{');
+            for (int i = 0; i < parts.size(); i++) {
+                if (i > 0) {
+                    sb.append(',');
+                }
+                sb.append(parts.get(i));
+            }
+            sb.append('}');
+            return;
+        }
+        if (v instanceof Map) {
+            List<String> parts = new ArrayList<String>();
+            for (Map.Entry<?, ?> e : ((Map<?, ?>) v).entrySet()) {
+                StringBuilder one = new StringBuilder();
+                valueInto(one, e.getKey(), depth, seen, budget);
+                one.append('=');
+                valueInto(one, e.getValue(), depth, seen, budget);
+                parts.add(one.toString());
+            }
+            Collections.sort(parts);
+            sb.append(c.getName()).append('{');
+            for (int i = 0; i < parts.size(); i++) {
+                if (i > 0) {
+                    sb.append(',');
+                }
+                sb.append(parts.get(i));
+            }
+            sb.append('}');
+            return;
+        }
+        if (skip(c) || depth >= VALUE_DEPTH || !seen.add(v)) {
+            sb.append(c.getName());
+            return;
+        }
+        sb.append(c.getName()).append('{');
+        Field[] fs = fieldsOf(c);
+        for (int i = 0; i < fs.length; i++) {
+            sb.append(fs[i].getName()).append('=');
+            try {
+                valueInto(sb, fs[i].get(v), depth + 1, seen, budget);
+            } catch (Throwable ignored) {
+                sb.append('?');
+            }
+            sb.append(';');
+        }
+        sb.append('}');
+        seen.remove(v);
     }
 
     private static String powerish(Object v) {

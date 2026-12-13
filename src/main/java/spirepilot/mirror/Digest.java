@@ -85,6 +85,10 @@ public final class Digest {
                 sb.append(" | P hp=").append(p.currentHealth).append("/").append(p.maxHealth)
                         .append(" b=").append(p.currentBlock)
                         .append(" e=").append(EnergyPanel.totalCount)
+                        // 2.0.10: the base energy is what the next turn recharges to. A card or a
+                        // mod that moves it mid-combat changes every later turn's energy, so two
+                        // boards that differ only there must not share a transposition key.
+                        .append(" em=").append(p.energy == null ? "-" : p.energy.energyMaster)
                         .append(" st=").append(p.stance == null ? "-" : p.stance.name)
                         .append(" pw=").append(powers(p.powers))
                         .append(" rl=").append(relics(p.relics, extras))
@@ -245,7 +249,7 @@ public final class Digest {
      * misattribute it -- the P0 gate caught exactly that.
      */
     private static final java.util.regex.Pattern PLAYER_KEY = java.util.regex.Pattern.compile(
-            "(?:^|\\s)(hp|b|e|st|pw|rl|or|ep|H|D|X|E|np|fern|zx|sz)=");
+            "(?:^|\\s)(hp|b|e|em|st|pw|rl|or|ep|H|D|X|E|np|fern|zx|sz)=");
 
     private static java.util.Map<String, String> playerFields(String segment) {
         java.util.LinkedHashMap<String, String> out = new java.util.LinkedHashMap<String, String>();
@@ -279,6 +283,7 @@ public final class Digest {
             if ("H".equals(key) || "D".equals(key) || "X".equals(key) || "E".equals(key)) {
                 worst = worse(worst, Diff.POSITION);
             } else if ("hp".equals(key) || "b".equals(key) || "e".equals(key)
+                    || "em".equals(key)
                     || "st".equals(key) || "pw".equals(key) || "rl".equals(key)
                     || "or".equals(key) || "ep".equals(key)) {
                 worst = worse(worst, Diff.RESOURCE);
