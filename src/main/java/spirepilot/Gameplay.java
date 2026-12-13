@@ -2354,6 +2354,14 @@ public final class Gameplay {
             return;
         }
         if (!Gameplay.hasPlan()) {
+            // 2.0.11 (S212): a step that already ran may still owe its screen an answer -- the
+            // picker opens a few frames after the card. The plan having run out is not a reason to
+            // drop that answer: the selection branch below consumes it, and only then does the walk
+            // stop. Without this the held answer sat in pendingChoice while the autopilot stopped
+            // with "路线已走完", which is exactly the "answer expired" symptom B158 removed.
+            if (spirepilot.drive.Driver.isAwaitingSelection() && Gameplay.choiceScreenCount() > 0) {
+                return;
+            }
             // m16202-2: 计算完就冻结。A plan that ran out is done, win line or not: searching again
             // on our own is exactly what read as "打几个回合它又自己算了一次". The player's 计算 is the
             // only thing that starts a new route now.

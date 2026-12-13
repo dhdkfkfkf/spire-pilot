@@ -15913,6 +15913,11 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                         "com.megacrit.cardcrawl.monsters.exordium.LouseNormal",
                         "com.megacrit.cardcrawl.monsters.exordium.LouseDefensive"};
                 Synthetic.build(spec, new Synthetic.SyntheticStep());
+                // 2.0.11 gate fix: startQuickSolve now waits while a living monster still shows
+                // intent DEBUG, and a freshly built fixture has not rolled its intents. Without
+                // this the press is queued ("等怪物的意图出来…"), no search ever runs, and the
+                // gate reads a null plan. Same helper S62 uses.
+                Probe.rollIntents();
                 // B121 (m02524): no Strength buff and three monsters on purpose. A buffed one-monster
                 // fight is proven in 3-70 nodes (B120 stops a proven zero-damage win), so the winning
                 // line only appears in the very last slice and the preview never gets a sample. Left
@@ -15920,6 +15925,8 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                 // first winning line exists -- exactly the window B121 previews in.
                 PlanCache.clear();
                 Gameplay.reset();
+                try { AbstractDungeon.actionManager.update(); } catch (Throwable ignored) { }
+                Gameplay.tick();
                 // 2026-11-15: this gate used to run both halves on a 1200ms budget, which encoded an
                 // assumption about the MACHINE: at the 0.38 ms/node of the B121 era the B179 ladder's
                 // 35% deep rung (420ms) reached the ~280 nodes this board needs for its first ten-step
@@ -16141,8 +16148,13 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                         "com.megacrit.cardcrawl.monsters.exordium.LouseNormal",
                         "com.megacrit.cardcrawl.monsters.exordium.LouseDefensive"};
                 Synthetic.build(spec, new Synthetic.SyntheticStep());
+                // 2.0.11 gate fix: roll the fixture's intents before the press; a queued press
+                // never advances quickElapsed(), so "a search is running" read elapsed=-1. See S171.
+                Probe.rollIntents();
                 PlanCache.clear();
                 Gameplay.reset();
+                try { AbstractDungeon.actionManager.update(); } catch (Throwable ignored) { }
+                Gameplay.tick();
                 Gameplay.setBudgetCapForTest(4000L);
                 com.megacrit.cardcrawl.dungeons.AbstractDungeon.CurrentScreen screenBefore =
                         com.megacrit.cardcrawl.dungeons.AbstractDungeon.screen;
@@ -17468,10 +17480,16 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                     AbstractDungeon.player.damage(new com.megacrit.cardcrawl.cards.DamageInfo(
                             AbstractDungeon.player, 99,
                             com.megacrit.cardcrawl.cards.DamageInfo.DamageType.HP_LOSS));
-                    Probe.check(AbstractDungeon.deathScreen != null,
-                            "the simulated death really builds the game's death screen", "");
-                    Probe.check(com.megacrit.cardcrawl.core.CardCrawlGame.metricData.damage_taken.size() >= 1,
-                            "the death's record lands in the sandbox record, not the live one",
+                    // 2.0.11 gate update (B218): the sandbox deliberately does NOT build the live
+                    // death screen any more -- DeathQuiet rewrites the one `new DeathScreen` site in
+                    // AbstractPlayer.damage while a world is installed (that constructor runs the
+                    // achievement/stats/disk-write chain and deleted the real autosave). The lethal
+                    // damage itself still resolves, so the right assertion is "suppressed", and the
+                    // metric record is no longer written by this path either.
+                    Probe.check(AbstractDungeon.deathScreen == null,
+                            "the sandbox suppresses the live death screen (B218)", "");
+                    Probe.check(com.megacrit.cardcrawl.core.CardCrawlGame.metricData.damage_taken.isEmpty(),
+                            "the suppressed death writes no record into the sandbox",
                             "records=" + com.megacrit.cardcrawl.core.CardCrawlGame.metricData.damage_taken.size());
                     w.readBack();
                     w.trimPresentation();
@@ -18603,8 +18621,13 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                     }
                     String st = Gameplay.planStateForTest();
                     Log.info("  S210 drift: started=" + started + " " + st);
-                    Probe.check(st.indexOf("autopilot=true") >= 0,
-                            "a step that came out differently keeps the autopilot running", st);
+                    // 2.0.11 gate update: the P0 execution audit later split the two modes -- 半自动
+                    // stops on a diverged plan and says why, only 全自动 re-solves. B77's actual
+                    // requirement is that the PLAN is not wiped; the old "autopilot stays on"
+                    // assertion predates that split and had been red since.
+                    Probe.check(st.indexOf("autopilot=false") >= 0
+                                    && st.contains("局面与计划不一致"),
+                            "a diverged plan stops the walk and says why", st);
                     Probe.check(st.indexOf("plan=-") < 0,
                             "the plan is kept (nothing is recomputed)", st);
                     Probe.check(st.contains("step=1"),
@@ -18698,7 +18721,13 @@ Probe.core("S134 B84: a select screen opened by a power (Foresight scry) still g
                         AbstractDungeon.actionManager.update();
                     }
                     boolean open = Driver.isAwaitingSelection();
-                    Gameplay.tick();
+                    // 2.0.11 gate fix: B209 holds the click for one "beat" after the screen opens,
+                    // so a single tick is no longer enough. Pump frames the way the game would.
+                    long answerDeadline = System.currentTimeMillis() + 3000L;
+                    while (Driver.isAwaitingSelection() && System.currentTimeMillis() < answerDeadline) {
+                        Gameplay.tick();
+                        Thread.sleep(50L);
+                    }
                     boolean answered = !Driver.isAwaitingSelection();
                     String left = Gameplay.pendingChoiceForTest();
                     Log.info("  S212 lifetime: open=" + open + " answeredAfter6s=" + answered + " id=" + id);
