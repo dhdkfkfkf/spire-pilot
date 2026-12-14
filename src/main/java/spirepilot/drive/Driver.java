@@ -751,8 +751,66 @@ public final class Driver {
         if (!r.settled && !r.awaitingSelection && !r.stalled) {
             r.timedOut = true;
         }
+        syncSandboxHandCards();
         r.combatOver = combatOver();
         return r;
+    }
+
+    /** Cards whose class overrides AbstractCard.update(), cached per class. */
+    private static final java.util.Map<Class<?>, Boolean> HAND_UPDATE_OVERRIDE =
+            new java.util.WeakHashMap<Class<?>, Boolean>();
+
+    /**
+     * 2.0.21: the live game runs a card's {@code update()} every frame while it sits in hand, and
+     * mod cards use that hook to keep per-turn state current -- Fengyun's HE cards reduce their
+     * costForTurn there while harmony is active. The sandbox only pumps {@code GameActionManager},
+     * so a card DRAWN during a simulated step never ran update(): the search predicted
+     * {@code TianDaoWuJi} at full cost while the live hand had {@code TianDaoWuJi(2)}, and the
+     * autopilot stopped with "局面与计划不一致".
+     *
+     * <p>Derive that state at each sandbox step boundary by calling update() on hand cards whose
+     * class overrides it (base AbstractCard.update is pure presentation, so vanilla cards are
+     * skipped). Live is left alone: its render loop already does this.
+     */
+    private static void syncSandboxHandCards() {
+        if (!spirepilot.mirror.World.anyInstalled()) {
+            return;
+        }
+        try {
+            AbstractPlayer p = AbstractDungeon.player;
+            if (p == null || p.hand == null || p.hand.group == null) {
+                return;
+            }
+            for (int i = 0; i < p.hand.group.size(); i++) {
+                AbstractCard c = p.hand.group.get(i);
+                if (c == null || !updatesHandCard(c)) {
+                    continue;
+                }
+                try {
+                    c.update();
+                } catch (Throwable t) {
+                    Log.warnEvery("sandbox-hand-update-" + c.cardID, 60000L,
+                            "sandbox hand card update threw: " + c.cardID + " (" + t + ")");
+                }
+            }
+        } catch (Throwable ignored) {
+            // A sync pass must never break a simulation step.
+        }
+    }
+
+    private static boolean updatesHandCard(AbstractCard c) {
+        Class<?> k = c.getClass();
+        Boolean v = HAND_UPDATE_OVERRIDE.get(k);
+        if (v == null) {
+            boolean over = false;
+            try {
+                over = k.getMethod("update").getDeclaringClass() != AbstractCard.class;
+            } catch (Throwable ignored) {
+            }
+            v = Boolean.valueOf(over);
+            HAND_UPDATE_OVERRIDE.put(k, v);
+        }
+        return v.booleanValue();
     }
 
     /** B128 (user m05245): the player's own escape frame, the one the sandbox never runs. */

@@ -10730,9 +10730,13 @@ public final class Probe {
                                 "S390 the fork's copy play consumed the free-copy flag", forkState);
                         Probe.check(forkState.contains("free=0"),
                                 "S390 onCopyPlayed cleared the list after the identity match", forkState);
-                        Probe.check(other.costForTurn == otherCost,
-                                "S390 the other copy's cost was restored", "cost=" + other.costForTurn
-                                        + " expected=" + otherCost);
+                        // onCopyPlayed restores base cost and clears freeThisTurn; the frame update()
+                        // (2.0.21) then applies the active harmony's HE -1 like the live hand.
+                        int expectedOther = forkState.contains("harmony=0")
+                                ? otherCost : Math.max(0, otherCost - 1);
+                        Probe.check(other.costForTurn == expectedOther,
+                                "S390 the other copy's cost was restored, with harmony's HE -1 applied",
+                                "cost=" + other.costForTurn + " expected=" + expectedOther);
                     } finally {
                         try {
                             fork.uninstall();
@@ -10876,6 +10880,143 @@ public final class Probe {
                             spirepilot.mirror.FengyunStatics.digest());
                 } catch (Throwable t) {
                     Probe.check(false, "S391 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S392 2.0.21: sandbox hand cards run update() so drawn HE cards get harmony cost", new Runnable(){
+            @Override
+            public void run() {
+                // Player report 2026-12-15 (2.0.20): CatchWindAndShadow drew TianDaoWuJi during a
+                // simulated step. The live hand had TianDaoWuJi(2) (harmony -1 applied per frame in
+                // FengyunCard.update()), the sandbox predicted plain TianDaoWuJi, and autopilot
+                // stopped with "局面与计划不一致". The sandbox must run the card update() the render
+                // loop runs, and Cloner must not empty a HashMap through its KeySet view.
+                try {
+                    if (!classPresent("com.fengyun.sts.util.FengyunState")) {
+                        Log.info("  S392 skipped: FengyunState not loaded");
+                        return;
+                    }
+                    // Part 1: cloning a HashMap together with its keySet keeps the map intact.
+                    java.util.HashMap<String, Object> srcMap = new java.util.HashMap<String, Object>();
+                    srcMap.put("a", "x");
+                    Object[] holder = new Object[]{srcMap, srcMap.keySet()};
+                    Object[] copied = new spirepilot.mirror.Cloner().copy(holder);
+                    java.util.Map<?, ?> copiedMap = (java.util.Map<?, ?>) copied[0];
+                    java.util.Set<?> copiedKeys = (java.util.Set<?>) copied[1];
+                    Probe.check(copiedMap != srcMap && copiedMap.size() == 1
+                                    && copiedMap.containsKey("a") && copiedKeys.size() == 1,
+                            "S392 cloning a map with its keySet keeps the cloned map intact",
+                            "size=" + copiedMap.size() + " keys=" + copiedKeys.size());
+
+                    // Part 2: a card drawn during a sandbox step gets the cost the live hand shows.
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 39201L;
+                    spec.maxHealth = 80;
+                    spec.startHealth = 70;
+                    spec.deck = new String[]{"fengyun:CatchWindAndShadow", "fengyun:TianDaoWuJi",
+                            "Defend_R", "Defend_R", "Defend_R"};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.beyond.GiantHead"};
+                    spec.playerClass = "com.fengyun.sts.characters.Fengyun";
+                    try {
+                        spec.playerClassEnum =
+                                (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass)
+                                        Class.forName("com.fengyun.sts.characters.Fengyun$Enums")
+                                                .getField("FENGYUN").get(null);
+                    } catch (Throwable ignored) {
+                        Log.info("  S392 skipped: no FENGYUN player enum");
+                        return;
+                    }
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    spirepilot.drive.Driver.drain(4000, 800L);
+                    com.megacrit.cardcrawl.characters.AbstractPlayer p = AbstractDungeon.player;
+                    Class<?> fs = Class.forName("com.fengyun.sts.util.FengyunState");
+                    fs.getMethod("setWind", int.class).invoke(null, 5);
+                    fs.getMethod("setCloud", int.class).invoke(null, 4);
+                    AbstractCard cws = null;
+                    AbstractCard tc = null;
+                    for (AbstractCard c : p.hand.group) {
+                        if (c == null) {
+                            continue;
+                        }
+                        if ("fengyun:CatchWindAndShadow".equals(c.cardID)) {
+                            cws = c;
+                        } else if ("fengyun:TianDaoWuJi".equals(c.cardID)) {
+                            tc = c;
+                        }
+                    }
+                    Probe.check(cws != null && tc != null,
+                            "S392 the draw card and HE card are in the opening hand",
+                            "hand=" + p.hand.group.size());
+                    if (cws == null || tc == null) {
+                        return;
+                    }
+                    // Put the HE card back into the draw pile with the state it had before update().
+                    p.hand.group.remove(tc);
+                    p.drawPile.addToTop(tc);
+                    java.lang.reflect.Field hca = Class.forName("com.fengyun.sts.cards.AbstractFengyunCard")
+                            .getField("harmonyCostApplied");
+                    hca.setBoolean(tc, false);
+                    tc.costForTurn = tc.cost;
+                    tc.isCostModifiedForTurn = false;
+                    Probe.check(p.drawPile.size() == 1, "S392 the HE card is the only card in the draw pile",
+                            "drawPile=" + p.drawPile.size());
+
+                    World fork = World.captureLive();
+                    try {
+                        fork.install();
+                        com.megacrit.cardcrawl.characters.AbstractPlayer fp = AbstractDungeon.player;
+                        AbstractCard fDraw = null;
+                        AbstractCard fHe = null;
+                        for (AbstractCard c : fp.hand.group) {
+                            if (c != null && "fengyun:CatchWindAndShadow".equals(c.cardID)) {
+                                fDraw = c;
+                            }
+                        }
+                        for (AbstractCard c : fp.drawPile.group) {
+                            if (c != null && "fengyun:TianDaoWuJi".equals(c.cardID)) {
+                                fHe = c;
+                            }
+                        }
+                        Probe.check(fDraw != null && fHe != null,
+                                "S392 the fork has the draw card in hand and the HE card in draw",
+                                "hand=" + fp.hand.group.size() + " draw=" + fp.drawPile.size());
+                        if (fDraw != null && fHe != null) {
+                            spirepilot.drive.Driver.play(fDraw, null, 0);
+                            spirepilot.drive.Driver.settleForReplay(12);
+                            AbstractCard drawn = null;
+                            for (AbstractCard c : fp.hand.group) {
+                                if (c != null && "fengyun:TianDaoWuJi".equals(c.cardID)) {
+                                    drawn = c;
+                                    break;
+                                }
+                            }
+                            Probe.check(drawn != null, "S392 CatchWindAndShadow drew the HE card into hand",
+                                    "hand=" + fp.hand.group.size());
+                            if (drawn != null) {
+                                Probe.check(drawn.costForTurn == Math.max(0, drawn.cost - 1)
+                                                && hca.getBoolean(drawn),
+                                        "S392 the sandbox-drawn HE card has harmony's -1 cost",
+                                        "cost=" + drawn.cost + " costForTurn=" + drawn.costForTurn
+                                                + " applied=" + hca.getBoolean(drawn));
+                                String d = spirepilot.mirror.Digest.ofCurrentForExecution();
+                                Probe.check(d.contains("TianDaoWuJi(2)"),
+                                        "S392 the sandbox digest shows the drawn HE card as TianDaoWuJi(2)",
+                                        d);
+                            }
+                        }
+                    } finally {
+                        try {
+                            fork.uninstall();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    Probe.check(tc.costForTurn == tc.cost && !hca.getBoolean(tc),
+                            "S392 the live draw pile card was left untouched",
+                            "costForTurn=" + tc.costForTurn + " applied=" + hca.getBoolean(tc));
+                } catch (Throwable t) {
+                    Probe.check(false, "S392 ran without throwing", String.valueOf(t));
                 }
             }
         });

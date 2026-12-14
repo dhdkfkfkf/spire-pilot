@@ -450,7 +450,15 @@ public final class Cloner {
      */
     private void rebuildHashes(Object copy) {
         try {
+            // Only the concrete hash containers own a table of cached hashes. A view such as
+            // HashMap$KeySet delegates to its backing map: calling clear() on it empties the CLONED
+            // map and addAll() then throws UnsupportedOperationException, leaving that map empty.
+            // The backing HashMap is rebuilt on its own when the cloner reaches it.
             if (copy instanceof java.util.Set) {
+                Class<?> k = copy.getClass();
+                if (k != java.util.HashSet.class && k != java.util.LinkedHashSet.class) {
+                    return;
+                }
                 java.util.List<Object> elems = new java.util.ArrayList<Object>(
                         ((java.util.Set<?>) copy).size());
                 for (Object e : (java.util.Set<?>) copy) {
@@ -460,6 +468,10 @@ public final class Cloner {
                 set.clear();
                 set.addAll(elems);
             } else if (copy instanceof java.util.Map) {
+                Class<?> k = copy.getClass();
+                if (k != java.util.HashMap.class && k != java.util.LinkedHashMap.class) {
+                    return;
+                }
                 java.util.List<java.util.Map.Entry<Object, Object>> entries =
                         new java.util.ArrayList<java.util.Map.Entry<Object, Object>>(
                                 ((java.util.Map<?, ?>) copy).size());
