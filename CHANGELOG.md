@@ -12,6 +12,21 @@ Spire Pilot 的完整版本历史。**每个版本只做一件事**，写清改�
 
 ## 2.0 — 战斗外的副驾驶
 
+### 2.0.20 — 风云合璧 1.0.16：等级、HE 减费、出牌后 block/heal、双系能力
+
+- **合璧规则**：`min(wind, cloud) >= 3`（持有龙元时 `>= 1`）且 `|wind - cloud| <= 2`；差值 0/1/2
+  对应合璧等级 3/2/1，Harmony Buff 的 amount 就是等级。
+- **Digest**：`fy=` 增加 `harmony=` 和 `pwstate=`；后者覆盖 7 个双系能力
+  （云卫、风吟、云雾长、蓄云劲、魔眼、风无相、剑流星）的 `nextBonus`、`playedThisTurn`、
+  `critUsedThisTurn`、`returnedThisTurn`、`triggeredThisTurn`、`bonus`、`source`。瞬时的
+  `harmonyLevelBeforeCard` 不进入 Digest。
+- **出牌流程**：出牌前记录等级；卡牌效果及其排队动作结算完后比较等级，**变了且 >0** 才按新等级
+  `GainBlock + Heal`；HE 牌合璧时 `costForTurn -1`。求解器走游戏 `useCard` + mod patches，沙盒会自动带上。
+- **门禁**：S391 用 5/4→5/3 验证 2→1 给 1 格挡+1 生命、HE 2→1、WindEcho 对非风牌触发、
+  龙元 1/1→合璧 3、Digest 带等级和能力内部状态；13/0。
+- **药水**：`PotionBook` 只读 `canUse`/ID，不读 description/tips，无需额外 `initializeData()`；
+  药水描述仍由游戏初始化。
+
 ### 2.0.19 — 选牌身份兼容裸卡牌 ID 的旧 print
 
 - **现象**：2.0.18 后 `CARD_REWARD` 仍 `not-offered`：屏幕提供

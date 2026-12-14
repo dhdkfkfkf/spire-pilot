@@ -3,8 +3,10 @@ package spirepilot.mirror;
 import com.megacrit.cardcrawl.cards.AbstractCard;
 import com.megacrit.cardcrawl.characters.AbstractPlayer;
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
+import com.megacrit.cardcrawl.powers.AbstractPower;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -34,6 +36,14 @@ public final class FengyunStatics {
     private static Field combatState;
     private static Field hiddenState;
     private static Class<?> stateClass;
+    private static Class<?> fengyunStateClass;
+    private static Method harmonyMethod;
+    private static final java.util.Set<String> STATE_POWERS = new java.util.HashSet<String>(
+            java.util.Arrays.asList("CloudGuardPower", "WindEchoPower", "YunWuChangPower",
+                    "XuYunJinPower", "MoYanPower", "FengWuXiangPower", "SwordMeteorPower"));
+    private static final java.util.Set<String> STATE_POWER_FIELDS = new java.util.HashSet<String>(
+            java.util.Arrays.asList("bonus", "nextBonus", "playedThisTurn", "critUsedThisTurn",
+                    "returnedThisTurn", "triggeredThisTurn", "source"));
 
     private FengyunStatics() {
     }
@@ -120,10 +130,61 @@ public final class FengyunStatics {
                     + ",pendingWind=" + value(state, "pendingWind")
                     + ",pendingCloud=" + value(state, "pendingCloud")
                     + ",hpLost=" + value(state, "hpLostThisTurn")
-                    + ",zeroCost=" + value(state, "windCostsZero");
+                    + ",zeroCost=" + value(state, "windCostsZero")
+                    + ",harmony=" + harmony()
+                    + ",pwstate=" + powerState(p);
         } catch (Throwable t) {
             return mod ? "unreadable" : "";
         }
+    }
+
+    private static String harmony() {
+        try {
+            if (fengyunStateClass == null) {
+                fengyunStateClass = Class.forName("com.fengyun.sts.util.FengyunState");
+                harmonyMethod = fengyunStateClass.getMethod("harmonyLevel");
+            }
+            Object v = harmonyMethod.invoke(null);
+            return v instanceof Number ? String.valueOf(((Number) v).intValue()) : "-";
+        } catch (Throwable t) {
+            return "-";
+        }
+    }
+
+    /**
+     * The seven dual-element powers keep per-turn bookkeeping in private fields (nextBonus,
+     * playedThisTurn, critUsedThisTurn, returnedThisTurn, triggeredThisTurn, bonus, source). The
+     * Digest's pw= only carries PowerID+amount, so without this the plan cache/settle would treat
+     * two different power states as the same board.
+     */
+    private static String powerState(AbstractPlayer p) {
+        StringBuilder sb = new StringBuilder();
+        try {
+            for (AbstractPower pw : p.powers) {
+                if (pw == null || !STATE_POWERS.contains(pw.getClass().getSimpleName())) {
+                    continue;
+                }
+                sb.append(pw.getClass().getSimpleName()).append('[');
+                for (Field f : pw.getClass().getDeclaredFields()) {
+                    if (Modifier.isStatic(f.getModifiers()) || Modifier.isTransient(f.getModifiers())
+                            || !STATE_POWER_FIELDS.contains(f.getName())) {
+                        continue;
+                    }
+                    f.setAccessible(true);
+                    Object v = f.get(pw);
+                    if (v instanceof AbstractCard) {
+                        v = CardPrint.of((AbstractCard) v).replace('|', ';');
+                    } else if (v instanceof java.util.Collection) {
+                        v = ((java.util.Collection<?>) v).size();
+                    }
+                    sb.append(f.getName()).append('=').append(v).append(',');
+                }
+                sb.append("];");
+            }
+        } catch (Throwable t) {
+            return "err";
+        }
+        return sb.toString();
     }
 
     private static Object field(Object state, String name) throws Exception {

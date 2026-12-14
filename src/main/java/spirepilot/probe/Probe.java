@@ -10750,6 +10750,136 @@ public final class Probe {
             }
         });
 
+        Probe.core("S391 2.0.20: Fengyun harmony level, HE cost, block/heal, dual power", new Runnable(){
+            @Override
+            public void run() {
+                // Fengyun 1.0.16: harmony is min(wind,cloud)>=3 (DragonEssence: 1) and |diff|<=2;
+                // levels 3/2/1. HE cards cost -1. CardUsePatch records the pre-play level and, after
+                // the card's queued actions settle, only a level CHANGE grants block+heal of the NEW
+                // level. Dual-element powers count every card when harmony is active.
+                try {
+                    if (!classPresent("com.fengyun.sts.util.FengyunState")) {
+                        Log.info("  S391 skipped: FengyunState not loaded");
+                        return;
+                    }
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 39101L;
+                    spec.maxHealth = 80;
+                    spec.startHealth = 70;
+                    spec.deck = new String[]{"fengyun:TearingCloudSun",
+                            "fengyun:ConvergenceBreakSky", "Strike_R", "Strike_R", "Defend_R"};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.beyond.GiantHead"};
+                    spec.playerClass = "com.fengyun.sts.characters.Fengyun";
+                    try {
+                        spec.playerClassEnum =
+                                (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass)
+                                        Class.forName("com.fengyun.sts.characters.Fengyun$Enums")
+                                                .getField("FENGYUN").get(null);
+                    } catch (Throwable ignored) {
+                        Log.info("  S391 skipped: no FENGYUN player enum");
+                        return;
+                    }
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    spirepilot.drive.Driver.drain(4000, 800L);
+                    com.megacrit.cardcrawl.characters.AbstractPlayer p = AbstractDungeon.player;
+                    Class<?> fs = Class.forName("com.fengyun.sts.util.FengyunState");
+                    java.lang.reflect.Method setWind = fs.getMethod("setWind", int.class);
+                    java.lang.reflect.Method setCloud = fs.getMethod("setCloud", int.class);
+                    java.lang.reflect.Method levelMethod = fs.getMethod("harmonyLevel");
+                    setWind.invoke(null, 5);
+                    setCloud.invoke(null, 4);
+                    int l2 = ((Number) levelMethod.invoke(null)).intValue();
+                    com.megacrit.cardcrawl.powers.AbstractPower hp2 =
+                            p.getPower("fengyun:FengyunHarmony");
+                    Probe.check(l2 == 2, "S391 5/4 is harmony level 2", "level=" + l2);
+                    Probe.check(hp2 != null && hp2.amount == 2,
+                            "S391 the harmony buff amount is the level", String.valueOf(hp2));
+                    String d2 = spirepilot.mirror.FengyunStatics.digest();
+                    Probe.check(d2.contains("harmony=2") && d2.contains("pwstate=")
+                                    && !d2.contains("harmonyLevelBeforeCard"),
+                            "S391 digest carries harmony level and power state, not the transient",
+                            d2);
+
+                    AbstractCard he = null;
+                    AbstractCard tc = null;
+                    AbstractCard strike = null;
+                    for (AbstractCard c : p.hand.group) {
+                        if (c == null) {
+                            continue;
+                        }
+                        if ("fengyun:ConvergenceBreakSky".equals(c.cardID)) {
+                            he = c;
+                        } else if ("fengyun:TearingCloudSun".equals(c.cardID)) {
+                            tc = c;
+                        } else if ("Strike_R".equals(c.cardID)) {
+                            strike = c;
+                        }
+                    }
+                    Probe.check(he != null && tc != null && strike != null,
+                            "S391 the three fixture cards are in hand", "hand=" + p.hand.group.size());
+                    if (he == null || tc == null || strike == null) {
+                        return;
+                    }
+                    he.update();
+                    Probe.check(he.costForTurn == Math.max(0, he.cost - 1),
+                            "S391 an HE card costs 1 less while harmony is active",
+                            "cost=" + he.cost + " costForTurn=" + he.costForTurn);
+
+                    com.megacrit.cardcrawl.monsters.AbstractMonster m =
+                            AbstractDungeon.getMonsters().monsters.get(0);
+                    int block0 = p.currentBlock;
+                    int hp0 = p.currentHealth;
+                    spirepilot.drive.Driver.play(tc, m, 3);
+                    spirepilot.drive.Driver.settleForReplay(16);
+                    int l1 = ((Number) levelMethod.invoke(null)).intValue();
+                    Probe.check(l1 == 1, "S391 5/3 is harmony level 1 after one cloud is spent",
+                            "level=" + l1 + " wind/cloud=" + fs.getMethod("wind").invoke(null)
+                                    + "/" + fs.getMethod("cloud").invoke(null));
+                    Probe.check(p.currentBlock == block0 + 1,
+                            "S391 the 2->1 harmony change grants 1 block", "block=" + p.currentBlock);
+                    Probe.check(p.currentHealth == Math.min(p.maxHealth, hp0 + 1),
+                            "S391 the 2->1 harmony change heals 1", "hp=" + p.currentHealth);
+
+                    Class<?> we = Class.forName("com.fengyun.sts.powers.WindEchoPower");
+                    p.addPower((com.megacrit.cardcrawl.powers.AbstractPower) we
+                            .getConstructor(com.megacrit.cardcrawl.core.AbstractCreature.class, int.class)
+                            .newInstance(p, 1));
+                    spirepilot.drive.Driver.play(strike, m, 3);
+                    spirepilot.drive.Driver.settleForReplay(16);
+                    com.megacrit.cardcrawl.powers.AbstractPower echo = p.getPower("fengyun:WindEcho");
+                    java.lang.reflect.Field triggered = we.getDeclaredField("triggeredThisTurn");
+                    triggered.setAccessible(true);
+                    Probe.check(echo != null && Boolean.TRUE.equals(triggered.get(echo)),
+                            "S391 harmony makes a non-Feng card trigger WindEcho", String.valueOf(echo));
+                    String d3 = spirepilot.mirror.FengyunStatics.digest();
+                    Probe.check(d3.contains("WindEchoPower[") && d3.contains("triggeredThisTurn=true"),
+                            "S391 the digest carries WindEcho's internal turn flag", d3);
+
+                    com.megacrit.cardcrawl.relics.AbstractRelic de =
+                            com.megacrit.cardcrawl.helpers.RelicLibrary.getRelic(
+                                    "fengyun:DragonEssence");
+                    if (de != null) {
+                        de.instantObtain(p, p.relics.size(), false);
+                    }
+                    setWind.invoke(null, 1);
+                    setCloud.invoke(null, 1);
+                    int l3 = ((Number) levelMethod.invoke(null)).intValue();
+                    com.megacrit.cardcrawl.powers.AbstractPower hp3 =
+                            p.getPower("fengyun:FengyunHarmony");
+                    Probe.check(l3 == 3, "S391 DragonEssence lowers the threshold to 1/1 for level 3",
+                            "level=" + l3 + " relic=" + (de == null ? "absent" : de.relicId));
+                    Probe.check(hp3 != null && hp3.amount == 3,
+                            "S391 the harmony buff follows the DragonEssence level", String.valueOf(hp3));
+                    Probe.check(spirepilot.mirror.FengyunStatics.digest().contains("harmony=3"),
+                            "S391 the digest sees the DragonEssence harmony level",
+                            spirepilot.mirror.FengyunStatics.digest());
+                } catch (Throwable t) {
+                    Probe.check(false, "S391 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
         Probe.core("S362 2.0: the out-of-combat advice switch defaults on and can be turned off",
                 new Runnable(){
             @Override
