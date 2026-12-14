@@ -10458,6 +10458,124 @@ public final class Probe {
             }
         });
 
+        Probe.core("S388 2.0.16: a card that opens a hand picker cannot answer with itself",
+                new Runnable(){
+            @Override
+            public void run() {
+                // Player report 2026-12-14 (Fengyun ConvergenceBreakSky+): the plan's first step
+                // played the upgraded card, then answered the picker with that same upgraded card;
+                // the replay's fresh fork had already removed it, so every tier failed at step 0
+                // ("not-offered: screen offers three fengyun:ConvergenceBreakSky, plan chose
+                // 风云合璧·破穹+"). The real engine removes the played card before a HAND picker reads
+                // the hand; the probe must not offer it either.
+                try {
+                    if (!classPresent("com.fengyun.sts.cards.FengyunCard")) {
+                        Log.info("  S388 skipped: fengyun not loaded");
+                        return;
+                    }
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 38801L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"fengyun:ConvergenceBreakSky",
+                            "fengyun:ConvergenceBreakSky", "fengyun:ConvergenceBreakSky",
+                            "fengyun:ConvergenceBreakSky"};
+                    spec.upgraded = new boolean[]{true, false, false, false};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.beyond.GiantHead"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    spirepilot.drive.Driver.drain(4000, 800L);
+                    // Harmony is the card's own precondition for opening the picker.
+                    for (String q : new String[]{"com.fengyun.sts.powers.WindQiPower",
+                            "com.fengyun.sts.powers.CloudQiPower"}) {
+                        Class<?> k = Class.forName(q);
+                        Object power = k.getConstructor(
+                                com.megacrit.cardcrawl.core.AbstractCreature.class, int.class)
+                                .newInstance(AbstractDungeon.player, 3);
+                        AbstractDungeon.player.addPower(
+                                (com.megacrit.cardcrawl.powers.AbstractPower) power);
+                    }
+                    // The player's report shows TWO recorded answers for this one card play.
+                    // DuplicationPower makes use() run twice and queue a second hand picker; the
+                    // first picker is the one the probe read while the played card was still in
+                    // hand. Keep that shape in the gate.
+                    AbstractDungeon.player.addPower(new com.megacrit.cardcrawl.powers.DuplicationPower(
+                            AbstractDungeon.player, 1));
+                    com.megacrit.cardcrawl.characters.AbstractPlayer p = AbstractDungeon.player;
+                    AbstractCard up = null;
+                    for (AbstractCard c : p.hand.group) {
+                        if (c != null && c.upgraded
+                                && "fengyun:ConvergenceBreakSky".equals(c.cardID)) {
+                            up = c;
+                            break;
+                        }
+                    }
+                    Probe.check(up != null, "S388 the upgraded card is in hand",
+                            "hand=" + p.hand.group.size());
+                    if (up == null) {
+                        return;
+                    }
+                    com.megacrit.cardcrawl.monsters.AbstractMonster m =
+                            AbstractDungeon.getMonsters().monsters.get(0);
+                    Action a = Action.card(p.hand.group.indexOf(up), 0, 3, up.name, up.name,
+                            m.name, up.cardID, up.uuid.toString());
+                    java.util.List<String> walk = Solver.screenWalkForTest(
+                            World.captureLive(), a, 2);
+                    String firstScreen = "";
+                    for (String line : walk) {
+                        if (line.startsWith("screen 1:")) {
+                            firstScreen = line;
+                            break;
+                        }
+                    }
+                    Log.info("  S388 walk=" + walk + " played=" + spirepilot.mirror.CardPrint.of(up));
+                    int offered = firstScreen.length() == 0 ? 0
+                            : firstScreen.substring("screen 1:".length()).split(",", -1).length;
+                    Probe.check(offered >= 1,
+                            "S388 the HAND picker really opened for this card",
+                            "offered=" + offered + " walk=" + walk);
+                    java.util.List<java.util.List<AbstractCard>> fake =
+                            new java.util.ArrayList<java.util.List<AbstractCard>>();
+                    java.util.List<AbstractCard> only = new java.util.ArrayList<AbstractCard>();
+                    only.add(up);
+                    fake.add(only);
+                    int bases = 0;
+                    for (AbstractCard c : p.hand.group) {
+                        if (c != null && c != up && "fengyun:ConvergenceBreakSky".equals(c.cardID)
+                                && bases < 2) {
+                            java.util.List<AbstractCard> one = new java.util.ArrayList<AbstractCard>();
+                            one.add(c);
+                            fake.add(one);
+                            ++bases;
+                        }
+                    }
+                    java.util.List<java.util.List<AbstractCard>> filtered =
+                            Solver.withoutPlayedCard(fake, up);
+                    boolean noPlayed = true;
+                    for (java.util.List<AbstractCard> option : filtered) {
+                        if (option.contains(up)) {
+                            noPlayed = false;
+                        }
+                    }
+                    Log.info("  S388 filter: before=" + fake.size() + " after=" + filtered.size()
+                            + " bases=" + bases);
+                    Probe.check(fake.size() >= 2 && filtered.size() == fake.size() - 1 && noPlayed,
+                            "S388 the filter removes only the card being played",
+                            "before=" + fake.size() + " after=" + filtered.size());
+
+                    Solver.Result r = Solver.solve(World.captureLive(), 8, 32, 6000L);
+                    int steps = r.plan == null ? 0 : r.plan.size();
+                    Log.info("  S388 solve: steps=" + steps + " verified=" + r.planVerified
+                            + " win=" + r.win + " reason=" + r.reason);
+                    Probe.check(steps > 0, "S388 the search produced a line", "steps=" + steps);
+                    Probe.check(r.planVerified,
+                            "S388 the search's own line replays from the root",
+                            "failedAt=" + r.planFailedAt + " on=" + r.planFailedOn);
+                } catch (Throwable t) {
+                    Probe.check(false, "S388 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
         Probe.core("S362 2.0: the out-of-combat advice switch defaults on and can be turned off",
                 new Runnable(){
             @Override

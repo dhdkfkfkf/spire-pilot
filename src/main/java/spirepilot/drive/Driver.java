@@ -352,6 +352,39 @@ public final class Driver {
         return lastRefusal;
     }
 
+    /**
+     * S388: the card the last {@link #play} actually started. A mod card can queue a hand-select
+     * action from its own {@code use}; the probe can read that picker while the played card is
+     * still in the hand object (the engine removes it a little later), so the search records an
+     * answer of "the card I just played". The final replay starts from a fresh fork, where the
+     * engine has already removed it, and the plan becomes unreplayable. The probe uses this field
+     * to keep that card out of a HAND picker's options; it is cleared on every new play.
+     */
+    private static volatile AbstractCard lastPlayedCard;
+
+    /** S388: the physical card the last play started, or null for a non-card action/refusal. */
+    public static AbstractCard lastPlayedCard() {
+        return lastPlayedCard;
+    }
+
+    /**
+     * S388: what the last answer actually picked. A HAND picker takes the selected card out of the
+     * hand; when one action opens a second picker, the probe can still see the first pick for a
+     * frame, record it again, and make the line unreplayable. Cleared at the start of a walk.
+     */
+    private static volatile java.util.List<AbstractCard> lastPicked =
+            java.util.Collections.emptyList();
+
+    /** S388: the cards the last selection answer picked (empty when none). */
+    public static java.util.List<AbstractCard> lastPicked() {
+        return lastPicked;
+    }
+
+    /** S388: forget the previous answer before walking a new action's screens. */
+    public static void clearLastPicked() {
+        lastPicked = java.util.Collections.emptyList();
+    }
+
     public static Drain drain() {
         return drain(600, 250L);
     }
@@ -1252,6 +1285,7 @@ public final class Driver {
 
     public static Drain play(AbstractCard card, AbstractMonster target, int energyOnUse) {
         Drain d = new Drain();
+        lastPlayedCard = null;
         GameActionManager gam = AbstractDungeon.actionManager;
         if (card == null || gam == null) {
             d.timedOut = true;
@@ -1274,6 +1308,7 @@ public final class Driver {
             return d;
         }
         card.energyOnUse = energyOnUse;
+        lastPlayedCard = card;
         // Small frames while a card is being played: a card that opens a card-select screen queues an
         // action that must survive the tick that opened it, or it marks itself done and the selection
         // is never consumed (observed: "Prepared" discarded nothing).
@@ -2317,6 +2352,7 @@ public final class Driver {
             refused("not-settled", "no select screen is open");
             return true;
         }
+        SelectionKind answeredKind = selectionKind();
         java.util.List<AbstractCard> candidates = selectionCandidates();
         boolean askedEmpty = cardIds == null || cardIds.trim().isEmpty();
         lastPickUnmatched = false;
@@ -2326,13 +2362,15 @@ public final class Driver {
             // B203: a partial match is still a wrong answer -- the un-matched card's state diverged.
             refusedInBranch("not-offered", "the screen offers [" + namesOf(candidates) + "], the plan chose ["
                     + (displayNames == null || displayNames.isEmpty() ? cardIds : displayNames) + "] ("
-                    + selectionState() + ")");
+                    + selectionState() + ") offers=" + printsOf(candidates)
+                    + " planPrints=" + (choicePrints == null ? "" : choicePrints));
             return false;
         }
         if (chosen.isEmpty() && !askedEmpty) {
             refusedInBranch("not-offered", "the screen offers [" + namesOf(candidates) + "], the plan chose ["
                     + (displayNames == null || displayNames.isEmpty() ? cardIds : displayNames) + "] ("
-                    + selectionState() + ")");
+                    + selectionState() + ") offers=" + printsOf(candidates)
+                    + " planPrints=" + (choicePrints == null ? "" : choicePrints));
             return false;
         }
         java.util.List<AbstractCard> moved =
@@ -2343,7 +2381,11 @@ public final class Driver {
                     + "] to the end of the hand, but the screen offers [" + namesOf(candidates) + "]");
             return false;
         }
-        return resolveSelection(chosen, moved);
+        boolean answered = resolveSelection(chosen, moved);
+        if (answered && answeredKind == SelectionKind.HAND) {
+            lastPicked = new java.util.ArrayList<AbstractCard>(chosen);
+        }
+        return answered;
     }
     /**
      * Answers the open screen on the LIVE game: fill the selection, close the screen, and let the
@@ -2440,7 +2482,8 @@ public final class Driver {
                 picksFor(candidates, cardIds, displayNames, choiceUuids, choicePrints);
         if (lastPickUnmatched) {
             refused("not-offered", "the screen offers [" + namesOf(candidates)
-                    + "], the plan chose [" + cardIds + "] with state it does not offer");
+                    + "], the plan chose [" + cardIds + "] with state it does not offer; offers="
+                    + printsOf(candidates) + " planPrints=" + (choicePrints == null ? "" : choicePrints));
             lastSelectionConsumed = false;
             Log.warn("live selection: the plan asks for " + cardIds + " (state mismatch)"
                     + " prints=[" + choicePrints + "] but the screen offers " + namesOf(candidates)
@@ -2453,7 +2496,8 @@ public final class Driver {
             // the rest on a guessed pick hides that. Refuse, and let the caller stop and ask for a
             // recompute.
             refused("not-offered", "the screen offers [" + namesOf(candidates)
-                    + "], the plan chose [" + cardIds + "]");
+                    + "], the plan chose [" + cardIds + "]; offers=" + printsOf(candidates)
+                    + " planPrints=" + (choicePrints == null ? "" : choicePrints));
             lastSelectionConsumed = false;
             Log.warn("live selection: the plan asks for " + cardIds
                     + " prints=[" + choicePrints + "] but the screen offers " + namesOf(candidates)

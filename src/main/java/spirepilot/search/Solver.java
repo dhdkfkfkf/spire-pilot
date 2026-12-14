@@ -1520,7 +1520,7 @@ public final class Solver {
                 Legal.apply(action);
                 Solver.profile.apply += System.nanoTime() - applyStart;
             }
-            complete = expandScreens(ids, displays, uuids, prints, kinds, n);
+            complete = expandScreens(ids, displays, uuids, prints, kinds, n, action);
             if (applyNow && action != null) {
                 action.turnAfter = Solver.turnAfterOf(action.turnBefore);
                 if (spirepilot.mirror.DiscoveryRandom.count() != rngBefore) {
@@ -1603,17 +1603,54 @@ public final class Solver {
                 }
                 boolean answered = true;
                 java.util.List<String> branchKinds = new java.util.ArrayList<String>();
+                java.util.List<String> branchIds = new java.util.ArrayList<String>();
+                java.util.List<String> branchDisplays = new java.util.ArrayList<String>();
+                java.util.List<String> branchUuids = new java.util.ArrayList<String>();
+                java.util.List<String> branchPrints = new java.util.ArrayList<String>();
                 for (int s = 0; s < screens && answered; s++) {
                     if (!Driver.pumpUntilSelection(24)) {
                         answered = false;
                         break;
                     }
                     Driver.SelectionKind kind = Driver.selectionKind();
-                    answered = Driver.resolveSelectionByNames(
-                            ids.get(s).get(pick[s]), displays.get(s).get(pick[s]),
-                            uuids.get(s).get(pick[s]), prints.get(s).get(pick[s]));
+                    // S388: the probe recorded the options of the ALL-FIRST answers. A branch that
+                    // answered an earlier screen differently can face a different HAND: the card it
+                    // picked is gone (and the card being played is gone after the action). Resolve
+                    // this branch's rank against the options the screen ACTUALLY offers now, not
+                    // against the probe's list -- that list is how a plan ended up naming a card the
+                    // final replay no longer offered, and every tier failed at step 0.
+                    java.util.List<List<AbstractCard>> actual = Driver.selectionOptions(
+                            Limits.choiceBranches(kind, n));
+                    if (kind == Driver.SelectionKind.HAND) {
+                        java.util.List<AbstractCard> excludes =
+                                new java.util.ArrayList<AbstractCard>(2 + Driver.lastPicked().size());
+                        if (action != null && action.isCard() && Driver.lastPlayedCard() != null) {
+                            excludes.add(Driver.lastPlayedCard());
+                        }
+                        if (s > 0) {
+                            excludes.addAll(Driver.lastPicked());
+                        }
+                        if (!excludes.isEmpty() && actual != null && !actual.isEmpty()) {
+                            actual = withoutCards(actual, excludes);
+                        }
+                    }
+                    if (actual == null || actual.isEmpty()) {
+                        answered = false;
+                        break;
+                    }
+                    int at = Math.min(Math.max(pick[s], 0), actual.size() - 1);
+                    java.util.List<AbstractCard> option = actual.get(at);
+                    String aIds = Driver.namesOf(option);
+                    String aDisplays = Driver.displayNamesOf(option);
+                    String aUuids = Driver.uuidsOf(option);
+                    String aPrints = Driver.printsOf(option);
+                    answered = Driver.resolveSelectionByNames(aIds, aDisplays, aUuids, aPrints);
                     if (answered) {
                         branchKinds.add(kind == null ? "" : kind.name());
+                        branchIds.add(aIds);
+                        branchDisplays.add(aDisplays);
+                        branchUuids.add(aUuids);
+                        branchPrints.add(aPrints);
                     }
                     if (answered && Driver.lastAnswerUnfinished()) {
                         // B153: same rule as above, per branch.
@@ -1639,10 +1676,11 @@ public final class Solver {
                     w.trimPresentation();
                     w.readBack();
                     Solver.readChoice(choice);
-                    choice.choice = Solver.joinSegments(ids, pick);
-                    choice.choiceDisplay = Solver.joinSegments(displays, pick);
-                    choice.choiceUuids = Solver.joinSegments(uuids, pick);
-                    choice.choicePrints = Solver.joinSegments(prints, pick);
+                    // The branch's answers are the ones it actually gave, screen by screen.
+                    choice.choice = Solver.joinStrings(branchIds);
+                    choice.choiceDisplay = Solver.joinStrings(branchDisplays);
+                    choice.choiceUuids = Solver.joinStrings(branchUuids);
+                    choice.choicePrints = Solver.joinStrings(branchPrints);
                     choice.screenKinds = Solver.joinStrings(branchKinds);
                     out.add(choice);
                 }
@@ -1708,7 +1746,7 @@ public final class Solver {
                 Legal.apply(action);
             }
             Solver.expandScreens(ids, displays, uuids, prints,
-                    new java.util.ArrayList<String>(), n);
+                    new java.util.ArrayList<String>(), n, action);
             out.add("digest: " + Digest.stable(Digest.ofCurrent()));
         } catch (Throwable t) {
             Solver.noteExpandFailure(t);
@@ -1750,14 +1788,51 @@ public final class Solver {
      * @param uuids    filled with, per screen, the uuids of each option
      * @param n        the caller's option count request (a floor for the settings tier)
      */
+    /**
+     * S388: the HAND answer list without the card this action is still playing. The engine has
+     * already taken that card out of the hand when the picker reads it; the probe can see it for
+     * one frame longer, and recording it makes the line unreplayable. Identity, not id/name: two
+     * copies of the same card are different physical cards.
+     */
+    public static java.util.List<List<AbstractCard>> withoutPlayedCard(
+            java.util.List<List<AbstractCard>> options, AbstractCard playing) {
+        return withoutCards(options, java.util.Collections.singletonList(playing));
+    }
+
+    /** S388: remove every option that contains one of the cards the engine no longer offers. */
+    public static java.util.List<List<AbstractCard>> withoutCards(
+            java.util.List<List<AbstractCard>> options, java.util.List<AbstractCard> excludes) {
+        java.util.List<List<AbstractCard>> kept =
+                new java.util.ArrayList<List<AbstractCard>>(options.size());
+        for (int oi = 0; oi < options.size(); oi++) {
+            List<AbstractCard> option = options.get(oi);
+            boolean hasExcluded = false;
+            if (option != null && excludes != null) {
+                for (int ci = 0; ci < option.size() && !hasExcluded; ci++) {
+                    for (int e = 0; e < excludes.size(); e++) {
+                        if (option.get(ci) == excludes.get(e)) {
+                            hasExcluded = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!hasExcluded) {
+                kept.add(option);
+            }
+        }
+        return kept;
+    }
+
     private static boolean expandScreens(java.util.List<java.util.List<String>> ids,
                                         java.util.List<java.util.List<String>> displays,
                                         java.util.List<java.util.List<String>> uuids,
                                         java.util.List<java.util.List<String>> prints,
-                                        java.util.List<String> kinds, int n) {
+                                        java.util.List<String> kinds, int n, Action action) {
         int maxScreens = Math.max(1, Limits.screens());
         String lastSignature = "";
         int repeats = 0;
+        Driver.clearLastPicked();
         for (int s = 0; s < maxScreens; s++) {
             if (!Driver.pumpUntilSelection(24)) {
                 // No picker is waiting: the chain this step opened is finished, and the state that
@@ -1767,6 +1842,45 @@ public final class Solver {
             Driver.SelectionKind kind = Driver.selectionKind();
             int cap = Limits.choiceBranches(kind, n);
             List<List<AbstractCard>> options = Driver.selectionOptions(cap);
+            // S388 (player report 2026-12-14, Fengyun ConvergenceBreakSky+): a mod card can queue
+            // a hand-select action from its own use(). The probe can read that picker while the
+            // played card is still in the hand object, so the search records an answer of "the
+            // card I just played". The final replay starts from a fresh fork, where the engine has
+            // already removed it, and the plan becomes unreplayable at step 0. The real engine
+            // does not offer the card being played in a HAND picker, so neither may the probe.
+            //
+            // The same one-frame lag applies to the cards an EARLIER screen of this action picked:
+            // the picker takes them out of the hand, but the probe can still offer them to the
+            // next screen. Both exclusions are identity-based; the final replay already has the
+            // correct hand.
+            if (kind == Driver.SelectionKind.HAND) {
+                java.util.List<AbstractCard> excludes =
+                        new java.util.ArrayList<AbstractCard>(2 + Driver.lastPicked().size());
+                if (action != null && action.isCard()) {
+                    AbstractCard playing = Driver.lastPlayedCard();
+                    if (playing != null) {
+                        excludes.add(playing);
+                    }
+                }
+                if (s > 0) {
+                    excludes.addAll(Driver.lastPicked());
+                }
+                if (!excludes.isEmpty() && options != null && !options.isEmpty()) {
+                    java.util.List<List<AbstractCard>> kept = withoutCards(options, excludes);
+                    if (kept.size() != options.size()) {
+                        StringBuilder what = new StringBuilder();
+                        for (int e = 0; e < excludes.size(); e++) {
+                            if (e > 0) {
+                                what.append(',');
+                            }
+                            what.append(spirepilot.mirror.CardPrint.of(excludes.get(e)));
+                        }
+                        Log.info("selection: not valid HAND answers (" + what + ") are excluded"
+                                + " from the probe's " + options.size() + " option(s)");
+                        options = kept;
+                    }
+                }
+            }
             if (options == null || options.isEmpty()) {
                 // B140: a picker with nothing to record means the answers for this step are
                 // incomplete. Half a chain is not a step outcome; say so instead of storing it.
@@ -1852,7 +1966,7 @@ public final class Solver {
             probeWorld.install();
             installed = true;
             Solver.expandScreens(ids, displays, uuids, prints,
-                    new java.util.ArrayList<String>(), n);
+                    new java.util.ArrayList<String>(), n, null);
         } catch (Throwable t) {
             Solver.noteExpandFailure(t);
             World.forceRestore();
