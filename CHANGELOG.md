@@ -12,6 +12,21 @@ Spire Pilot 的完整版本历史。**每个版本只做一件事**，写清改�
 
 ## 2.0 — 战斗外的副驾驶
 
+### 2.0.17 — 风云战斗状态改读玩家对象；Cloner 重建容器哈希
+
+- **背景**：风云 1.0.13 把战斗内状态从 `private static` 迁到玩家对象 `Fengyun.combatState`，
+  `pendingFreeCopies` 改为 `List<AbstractCard>` + 身份比较。Spire Pilot 不再反射旧 static 字段。
+- **Digest**：新增 `fy=` 段，读玩家的 `combatState`；非风云玩家输出 `fy=none`，风云 mod 不存在时不输出
+  `fy=`（普通战斗的 digest 仍字节不变）。未来若风云用隐藏 Power `fengyun:CombatState.state` 支持跨角色，
+  reader 也已兼容。`fy` 变化按 POSITION 处理，PlanCache/settle/全自动重算不再跨免费复制/首次伤害状态
+  复用计划。
+- **Cloner**：复制 `Set`/`Map` 后按克隆元素重新插入，重建容器哈希；`AbstractCard` 等未重写
+  `hashCode` 的 key 不会再因 fork 后 identity hash 变化而 `contains` 失效。风云已改 `List` 规避，
+  这是给其他 mod 的兜底。
+- **门禁**：S390 端到端 fork（live 免费复制两份 → fork 打出其中一份 → `freeCopy=true`、
+  `pendingFreeCopies` 清空、另一份 `costForTurn` 恢复、live 不变）；S388 改用真正的 FENGYUN 玩家；
+  S384 验证 Ironclad 输出 `fy=none`。
+
 ### 2.0.16 — 多屏选牌的每个分支按实际屏幕重解
 
 - **现象**：风云 `风云合璧·破穹+` 的两段 HAND 选牌，搜索本身是 `win=true`，但最终重放第 1 步

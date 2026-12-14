@@ -10482,6 +10482,19 @@ public final class Probe {
                             "fengyun:ConvergenceBreakSky"};
                     spec.upgraded = new boolean[]{true, false, false, false};
                     spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.beyond.GiantHead"};
+                    // The live report is a FENGYUN character, whose combatState holds the free-copy
+                    // and break-sky flags. An Ironclad fixture never creates that state, so this
+                    // gate would pass while reading nothing (before=/after= in the old run).
+                    spec.playerClass = "com.fengyun.sts.characters.Fengyun";
+                    try {
+                        spec.playerClassEnum =
+                                (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass)
+                                        Class.forName("com.fengyun.sts.characters.Fengyun$Enums")
+                                                .getField("FENGYUN").get(null);
+                    } catch (Throwable ignored) {
+                        Log.info("  S388 skipped: no FENGYUN player enum");
+                        return;
+                    }
                     Synthetic.build(spec, new Synthetic.SyntheticStep());
                     spirepilot.drive.Driver.drain(4000, 800L);
                     // Harmony is the card's own precondition for opening the picker.
@@ -10518,6 +10531,9 @@ public final class Probe {
                             AbstractDungeon.getMonsters().monsters.get(0);
                     Action a = Action.card(p.hand.group.indexOf(up), 0, 3, up.name, up.name,
                             m.name, up.cardID, up.uuid.toString());
+                    // S389: the mod's combat state is static; every sandbox walk/search must put the
+                    // LIVE values back, or the next real 破穹/免费复制 follows the search's branch.
+                    String staticsBefore = spirepilot.mirror.FengyunStatics.digest();
                     java.util.List<String> walk = Solver.screenWalkForTest(
                             World.captureLive(), a, 2);
                     String firstScreen = "";
@@ -10563,15 +10579,161 @@ public final class Probe {
                             "before=" + fake.size() + " after=" + filtered.size());
 
                     Solver.Result r = Solver.solve(World.captureLive(), 8, 32, 6000L);
+                    String staticsAfter = spirepilot.mirror.FengyunStatics.digest();
                     int steps = r.plan == null ? 0 : r.plan.size();
                     Log.info("  S388 solve: steps=" + steps + " verified=" + r.planVerified
-                            + " win=" + r.win + " reason=" + r.reason);
+                            + " win=" + r.win + " reason=" + r.reason
+                            + " staticsSame=" + staticsBefore.equals(staticsAfter));
+                    Probe.check(staticsBefore.equals(staticsAfter),
+                            "S389 the search leaves the live Fengyun statics unchanged",
+                            "before=" + staticsBefore + " after=" + staticsAfter);
                     Probe.check(steps > 0, "S388 the search produced a line", "steps=" + steps);
                     Probe.check(r.planVerified,
                             "S388 the search's own line replays from the root",
                             "failedAt=" + r.planFailedAt + " on=" + r.planFailedOn);
                 } catch (Throwable t) {
                     Probe.check(false, "S388 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S390 2.0.17: a fork carries Fengyun's free-copy list and identity", new Runnable(){
+            @Override
+            public void run() {
+                // The mod's 1.0.13 state is Fengyun.combatState (player object); pendingFreeCopies is a
+                // List<AbstractCard> matched by identity. A fork must carry both: the live card play
+                // creates TWO copies (DuplicationPower), the fork plays one, and onCopyPlayed must
+                // find the other by == after the clone, restore its cost, and leave the live state alone.
+                try {
+                    if (!classPresent("com.fengyun.sts.util.FengyunCombatState")) {
+                        Log.info("  S390 skipped: FengyunCombatState not loaded");
+                        return;
+                    }
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 39001L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"fengyun:ConvergenceBreakSky",
+                            "fengyun:ConvergenceBreakSky", "fengyun:ConvergenceBreakSky",
+                            "fengyun:ConvergenceBreakSky"};
+                    spec.upgraded = new boolean[]{true, false, false, false};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.beyond.GiantHead"};
+                    spec.playerClass = "com.fengyun.sts.characters.Fengyun";
+                    try {
+                        spec.playerClassEnum =
+                                (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass)
+                                        Class.forName("com.fengyun.sts.characters.Fengyun$Enums")
+                                                .getField("FENGYUN").get(null);
+                    } catch (Throwable ignored) {
+                        Log.info("  S390 skipped: no FENGYUN player enum");
+                        return;
+                    }
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    spirepilot.drive.Driver.drain(4000, 800L);
+                    for (String q : new String[]{"com.fengyun.sts.powers.WindQiPower",
+                            "com.fengyun.sts.powers.CloudQiPower"}) {
+                        Class<?> k = Class.forName(q);
+                        Object power = k.getConstructor(
+                                com.megacrit.cardcrawl.core.AbstractCreature.class, int.class)
+                                .newInstance(AbstractDungeon.player, 3);
+                        AbstractDungeon.player.addPower(
+                                (com.megacrit.cardcrawl.powers.AbstractPower) power);
+                    }
+                    AbstractDungeon.player.addPower(new com.megacrit.cardcrawl.powers.DuplicationPower(
+                            AbstractDungeon.player, 1));
+                    com.megacrit.cardcrawl.characters.AbstractPlayer p = AbstractDungeon.player;
+                    AbstractCard up = null;
+                    for (AbstractCard c : p.hand.group) {
+                        if (c != null && c.upgraded
+                                && "fengyun:ConvergenceBreakSky".equals(c.cardID)) {
+                            up = c;
+                            break;
+                        }
+                    }
+                    Probe.check(up != null, "S390 the upgraded card is in hand",
+                            "hand=" + p.hand.group.size());
+                    if (up == null) {
+                        return;
+                    }
+                    com.megacrit.cardcrawl.monsters.AbstractMonster m =
+                            AbstractDungeon.getMonsters().monsters.get(0);
+                    spirepilot.drive.Driver.play(up, m, 3);
+                    for (int screen = 0; screen < 2; screen++) {
+                        if (!spirepilot.drive.Driver.pumpUntilSelection(24)) {
+                            break;
+                        }
+                        AbstractCard pick = null;
+                        for (AbstractCard c : spirepilot.drive.Driver.selectionCandidates()) {
+                            if (c != null && c.type == AbstractCard.CardType.ATTACK) {
+                                pick = c;
+                                break;
+                            }
+                        }
+                        if (pick == null) {
+                            break;
+                        }
+                        spirepilot.drive.Driver.resolveSelectionByNames(pick.cardID, pick.name,
+                                pick.uuid.toString(), spirepilot.mirror.CardPrint.of(pick));
+                    }
+                    spirepilot.drive.Driver.settleForReplay(12);
+                    String liveBefore = spirepilot.mirror.FengyunStatics.digest();
+                    Log.info("  S390 live before=" + liveBefore);
+                    Probe.check(liveBefore.contains("free=2"),
+                            "S390 two live copies are pending", liveBefore);
+                    Probe.check(liveBefore.contains("freeCopy=false"),
+                            "S390 no copy has been played yet", liveBefore);
+
+                    World fork = World.captureLive();
+                    String forkState;
+                    java.util.List<AbstractCard> forkCopies = new java.util.ArrayList<AbstractCard>();
+                    try {
+                        fork.install();
+                        com.megacrit.cardcrawl.characters.AbstractPlayer fp = AbstractDungeon.player;
+                        for (AbstractCard c : fp.hand.group) {
+                            if (c != null && "fengyun:ConvergenceBreakSky".equals(c.cardID)
+                                    && c.costForTurn == 0) {
+                                forkCopies.add(c);
+                            }
+                        }
+                        Probe.check(forkCopies.size() >= 2,
+                                "S390 the fork carries both free copies", "copies=" + forkCopies.size());
+                        if (forkCopies.size() < 2) {
+                            return;
+                        }
+                        AbstractCard play = forkCopies.get(0);
+                        AbstractCard other = forkCopies.get(1);
+                        int otherCost = other.cost;
+                        other.costForTurn = 0;
+                        String forkBefore = spirepilot.mirror.FengyunStatics.digest();
+                        Probe.check(forkBefore.contains("free=2"),
+                                "S390 the fork starts with two pending copies", forkBefore);
+                        com.megacrit.cardcrawl.monsters.AbstractMonster fm =
+                                AbstractDungeon.getMonsters().monsters.get(0);
+                        spirepilot.drive.Driver.play(play, fm, 0);
+                        spirepilot.drive.Driver.settleForReplay(12);
+                        forkState = spirepilot.mirror.FengyunStatics.digest();
+                        Log.info("  S390 fork after=" + forkState + " otherCost=" + other.costForTurn
+                                + "/" + otherCost);
+                        Probe.check(forkState.contains("freeCopy=true"),
+                                "S390 the fork's copy play consumed the free-copy flag", forkState);
+                        Probe.check(forkState.contains("free=0"),
+                                "S390 onCopyPlayed cleared the list after the identity match", forkState);
+                        Probe.check(other.costForTurn == otherCost,
+                                "S390 the other copy's cost was restored", "cost=" + other.costForTurn
+                                        + " expected=" + otherCost);
+                    } finally {
+                        try {
+                            fork.uninstall();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    String liveAfter = spirepilot.mirror.FengyunStatics.digest();
+                    Log.info("  S390 live after=" + liveAfter);
+                    Probe.check(liveAfter.equals(liveBefore),
+                            "S390 the fork did not touch the live Fengyun state",
+                            "before=" + liveBefore + " after=" + liveAfter);
+                } catch (Throwable t) {
+                    Probe.check(false, "S390 ran without throwing", String.valueOf(t));
                 }
             }
         });

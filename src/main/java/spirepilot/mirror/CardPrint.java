@@ -61,6 +61,10 @@ public final class CardPrint {
             "isCostModified", "isCostModifiedForTurn", "isSeen", "isLocked", "isSelected",
             "isInAutoplay", "fadingOut", "isFlipped", "darken", "isUsed",
             "showEvokeValue", "showEvokeOrbCount",
+            // Fengyun 1.0.12: a UI-only "retain" hint painted onto the card face. It is set at turn
+            // start and cleared at the next one; comparing it made two copies of one card look like
+            // different physical cards to the selection matcher.
+            "showRetainHint",
             // Decided by the card id (a mismatch here means the card DEFINITION changed, which the
             // library comparison reports separately, not that this copy differs from that one).
             "damageType", "target", "assetUrl"));

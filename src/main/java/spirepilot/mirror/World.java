@@ -48,6 +48,7 @@ public final class World {
         // root BEFORE the spec array is taken, so this capture already owns it. No-op on every
         // capture that changes nothing (one reflective read per mod object-static).
         StaticEntities.sync();
+        FengyunStatics.sync();
         Statics.Spec[] specs = Statics.specs();
         World w = new World(specs);
         Cloner cloner = new Cloner();

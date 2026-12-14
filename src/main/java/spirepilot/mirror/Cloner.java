@@ -362,6 +362,7 @@ public final class Cloner {
                     diagSpineNanos += System.nanoTime() - ts;
                 }
             }
+            rebuildHashes(copy);
             return copy;
         }
         Plan plan = PLANS.get(c);
@@ -437,7 +438,47 @@ public final class Cloner {
                 diagSpineNanos += System.nanoTime() - ts;
             }
         }
+        rebuildHashes(copy);
         return copy;
+    }
+
+    /**
+     * A HashSet/HashMap caches each key's hash in its table. The clone's keys are new objects, so an
+     * AbstractCard (default identity hashCode) keeps the OLD hash in the copied table and
+     * contains/get now miss. Re-insert the cloned elements so every hash is recomputed by the
+     * container itself. IdentityHashMap is harmless to re-put; immutable views fail and are logged.
+     */
+    private void rebuildHashes(Object copy) {
+        try {
+            if (copy instanceof java.util.Set) {
+                java.util.List<Object> elems = new java.util.ArrayList<Object>(
+                        ((java.util.Set<?>) copy).size());
+                for (Object e : (java.util.Set<?>) copy) {
+                    elems.add(e);
+                }
+                java.util.Set<Object> set = (java.util.Set<Object>) copy;
+                set.clear();
+                set.addAll(elems);
+            } else if (copy instanceof java.util.Map) {
+                java.util.List<java.util.Map.Entry<Object, Object>> entries =
+                        new java.util.ArrayList<java.util.Map.Entry<Object, Object>>(
+                                ((java.util.Map<?, ?>) copy).size());
+                for (java.util.Map.Entry<?, ?> e : ((java.util.Map<?, ?>) copy).entrySet()) {
+                    entries.add(new java.util.AbstractMap.SimpleImmutableEntry<Object, Object>(
+                            e.getKey(), e.getValue()));
+                }
+                java.util.Map<Object, Object> map = (java.util.Map<Object, Object>) copy;
+                map.clear();
+                for (java.util.Map.Entry<Object, Object> e : entries) {
+                    map.put(e.getKey(), e.getValue());
+                }
+            }
+        } catch (Throwable t) {
+            failures++;
+            if (failures < 20) {
+                Log.warn("clone: cannot rebuild hashes of " + copy.getClass().getName() + ": " + t);
+            }
+        }
     }
 
     /** A {@link java.util.Random} sitting at the same position in its stream, or null. */

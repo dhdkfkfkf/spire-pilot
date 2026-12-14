@@ -85,6 +85,7 @@ public final class Digest {
         // CHANGED" -- a false alarm caused by our own bookkeeping. Syncing here makes both reads
         // see the same root set. sync() is a no-op inside a window, so this costs one read pass.
         StaticEntities.sync();
+        FengyunStatics.sync();
         StringBuilder sb = new StringBuilder(256);
         try {
             GameActionManager gam = AbstractDungeon.actionManager;
@@ -173,6 +174,17 @@ public final class Digest {
             // flags folded in. Empty when no static root is owned, so a vanilla fight's digest is
             // unchanged.
             sb.append(StaticEntities.fingerprintLine());
+            // S389: Fengyun keeps turn/combat state in statics. The World now carries them per
+            // branch; the digest must name them too, or the plan cache/settle/full-auto re-solve
+            // treats a plan built under one free-copy/once-per-turn state as valid under another.
+            // Empty when the mod is absent, so vanilla keys stay byte-identical.
+            // Fengyun's normal state is Fengyun.combatState; a future off-character simulation may
+            // instead carry it in the hidden power "fengyun:CombatState" (its .state field).
+            // FengyunStatics checks the player field first and the power second, so fy= follows both.
+            String fengyun = FengyunStatics.digest();
+            if (!fengyun.isEmpty()) {
+                sb.append(" | fy=").append(fengyun);
+            }
         } catch (Throwable t) {
             sb.append(" | unreadable:").append(t.getClass().getSimpleName());
         }
@@ -255,6 +267,11 @@ public final class Digest {
         }
         if ("sc".equals(tag)) {
             return Diff.UNKNOWN;
+        }
+        // Fengyun's static combat state (free copy, once-per-turn damage, counters) decides legal
+        // plays and damage, so a change invalidates the remaining line; treat it as POSITION.
+        if ("fy".equals(tag)) {
+            return Diff.POSITION;
         }
         if ("P".equals(tag)) {
             return classifyPlayer(x, y);
