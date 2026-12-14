@@ -12,6 +12,17 @@ Spire Pilot 的完整版本历史。**每个版本只做一件事**，写清改�
 
 ## 2.0 — 战斗外的副驾驶
 
+### 2.0.18 — 卡牌身份排除 baseDescription 等纯 UI 文本
+
+- **现象**：`CARD_REWARD` 选牌屏 `not-offered`：计划选 `步风足影`（StepWindShadow），屏幕也确实提供了它；
+  半自动报「结束回合的风险无法可靠判断」，切全自动仍是同一张奖励屏。
+- **根因**：风云 1.0.12 的 `AbstractFengyunCard.baseDescription` 是卡面文本模板（纯 UI），Spire Pilot 的
+  `CardPrint` 把它当成了卡牌身份；计划里的卡和奖励屏的卡文本模板状态不同，`matchOffered` 误判为
+  「屏幕没有这张牌」，进而让 `endTurnRisk` 拒绝计算。
+- **改法**：`CardPrint` 排除 `baseDescription`；`showRetainHint` 已在 2.0.17 排除。选牌/奖励屏继续按真实
+  gameplay 状态（id、升级、费用、伤害/格挡等）匹配。
+- **门禁**：`S337/S384/S388/S390/S129` 25/0；`S388` 的卡牌指纹不再包含 `baseDescription`。
+
 ### 2.0.17 — 风云战斗状态改读玩家对象；Cloner 重建容器哈希
 
 - **背景**：风云 1.0.13 把战斗内状态从 `private static` 迁到玩家对象 `Fengyun.combatState`，

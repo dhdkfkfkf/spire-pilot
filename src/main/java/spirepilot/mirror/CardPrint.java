@@ -47,6 +47,10 @@ public final class CardPrint {
     /** Names already rendered by {@link #of}: never repeat them through the reflection pass. */
     private static final Set<String> EXPLICIT = new HashSet<String>(java.util.Arrays.asList(
             "uuid", "cardID", "name", "originalName", "rawDescription", "description", "cantUseMessage",
+            // Fengyun 1.0.12: baseDescription is the unrendered text template (the rendered
+            // rawDescription is above). It is UI, and two physical copies can hold different
+            // templates; comparing it made a CARD_REWARD answer look "not offered".
+            "baseDescription",
             "upgraded", "timesUpgraded", "cost", "costForTurn", "misc", "freeToPlayOnce",
             "baseDamage", "baseBlock", "baseMagicNumber", "baseHeal", "baseDraw", "baseDiscard",
             "damageTypeForTurn", "energyOnUse", "ignoreEnergyOnUse", "price", "chargeCost",
