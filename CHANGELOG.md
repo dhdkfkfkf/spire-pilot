@@ -12,6 +12,17 @@ Spire Pilot 的完整版本历史。**每个版本只做一件事**，写清改�
 
 ## 2.0 — 战斗外的副驾驶
 
+### 2.0.19 — 选牌身份兼容裸卡牌 ID 的旧 print
+
+- **现象**：2.0.18 后 `CARD_REWARD` 仍 `not-offered`：屏幕提供
+  `DemonicBladeHeartbreak / DivineWrath / StepWindShadow`，计划选 `步风足影`（StepWindShadow），但
+  `planPrints=fengyun:StepWindShadow`——只有裸 ID，没有 `CardPrint` 的 `|...` 状态指纹。
+- **根因**：`matchOffered` 把非空的裸 ID 当成状态指纹；pass 1 不匹配完整 `CardPrint`，pass 2/3 又因为
+  `print` 非空被跳过，于是误判「屏幕没有这张牌」。
+- **改法**：`print` 不含 `|` 视为没有状态指纹，回退到 id+name；带 `|` 的完整指纹和错误指纹
+  （S337 的 `not|this|print`）仍严格拒绝。
+- **门禁**：S337 增加裸 ID 正例；S337/S384/S388/S390/S129 25/0。
+
 ### 2.0.18 — 卡牌身份排除 baseDescription 等纯 UI 文本
 
 - **现象**：`CARD_REWARD` 选牌屏 `not-offered`：计划选 `步风足影`（StepWindShadow），屏幕也确实提供了它；

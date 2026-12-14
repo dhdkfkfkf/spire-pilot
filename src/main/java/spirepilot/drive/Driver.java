@@ -2626,6 +2626,12 @@ public final class Driver {
      */
     private static AbstractCard matchOffered(java.util.List<AbstractCard> offered, boolean[] used,
                                              String id, String name, String uuid, String print) {
+        // A real state fingerprint is CardPrint's "id|..."; a bare id/name (no '|') is what a legacy
+        // or reward-screen plan stores. Treat it as NO fingerprint, so id+name may match; refusing
+        // it made a CARD_REWARD that offered the planned card read as not-offered.
+        if (print != null && !print.isEmpty() && print.indexOf('|') < 0) {
+            print = "";
+        }
         for (int pass = 0; pass < 5; pass++) {
             for (int k = 0; k < offered.size(); k++) {
                 AbstractCard c = offered.get(k);

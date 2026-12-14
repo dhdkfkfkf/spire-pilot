@@ -3666,10 +3666,20 @@ public final class Probe {
                     AbstractDungeon.handCardSelectScreen.open("S337", 1, false, false);
                     boolean right = Driver.resolveSelectionLive(id, name, "", print);
                     boolean rightFilled = Driver.selectionFilled();
+
+                    // 3) 2.0.19: a BARE id/name in the print slot is not a state fingerprint (legacy
+                    // CARD_REWARD plans stored just "fengyun:StepWindShadow"); it must fall back to
+                    // id+name instead of being refused as a mismatched state.
+                    AbstractDungeon.closeCurrentScreen();
+                    Driver.clearSelectionRetry();
+                    AbstractDungeon.handCardSelectScreen.open("S337", 1, false, false);
+                    boolean bare = Driver.resolveSelectionLive(id, name, "", id);
+                    boolean bareFilled = Driver.selectionFilled();
                     Log.info("  S337: card=" + id + " opened=" + openedScreen
                             + " wrong=" + wrong + " wrongFilled=" + wrongFilled
                             + " wrongConsumed=" + wrongConsumed + " failure='" + failure + "'"
-                            + " right=" + right + " rightFilled=" + rightFilled);
+                            + " right=" + right + " rightFilled=" + rightFilled
+                            + " bare=" + bare + " bareFilled=" + bareFilled);
                     Probe.check(openedScreen, "the hand picker opened", Driver.selectionState());
                     Probe.check(!wrong && !wrongFilled && !wrongConsumed,
                             "a pick that does not match the screen is refused and never marked as filled", "");
@@ -3677,6 +3687,8 @@ public final class Probe {
                             "the refusal names the state mismatch, not the consume path", failure);
                     Probe.check(rightFilled,
                             "the matching pick really fills the screen (the B49 state)", "");
+                    Probe.check(bareFilled,
+                            "a bare id print falls back to id+name instead of refusing a reward answer", "");
                 } catch (Throwable t) {
                     Probe.check(false, "the selection-fit gate ran", String.valueOf(t));
                 } finally {
