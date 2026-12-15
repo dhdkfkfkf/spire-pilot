@@ -762,7 +762,7 @@ public final class Driver {
     }
 
     /** Cards whose class overrides AbstractCard.update(), cached per class. */
-    private static final java.util.Map<Class<?>, Boolean> HAND_UPDATE_OVERRIDE =
+    private static final java.util.Map<Class<?>, Boolean> CARD_UPDATE_OVERRIDE =
             new java.util.WeakHashMap<Class<?>, Boolean>();
 
     /**
@@ -810,7 +810,7 @@ public final class Driver {
     }
 
     private static void updateOne(AbstractCard c) {
-        if (c == null || !updatesHandCard(c)) {
+        if (c == null || !overridesCardUpdate(c)) {
             return;
         }
         try {
@@ -821,9 +821,9 @@ public final class Driver {
         }
     }
 
-    private static boolean updatesHandCard(AbstractCard c) {
+    private static boolean overridesCardUpdate(AbstractCard c) {
         Class<?> k = c.getClass();
-        Boolean v = HAND_UPDATE_OVERRIDE.get(k);
+        Boolean v = CARD_UPDATE_OVERRIDE.get(k);
         if (v == null) {
             boolean over = false;
             try {
@@ -831,7 +831,7 @@ public final class Driver {
             } catch (Throwable ignored) {
             }
             v = Boolean.valueOf(over);
-            HAND_UPDATE_OVERRIDE.put(k, v);
+            CARD_UPDATE_OVERRIDE.put(k, v);
         }
         return v.booleanValue();
     }
@@ -2326,7 +2326,7 @@ public final class Driver {
                 sb.append(',');
             }
             AbstractCard c = cards.get(i);
-            sb.append(c == null ? "?" : spirepilot.mirror.CardPrint.of(c));
+            sb.append(c == null ? "?" : spirepilot.mirror.CardPrint.digestOf(c));
         }
         return sb.toString();
     }
@@ -2778,7 +2778,7 @@ public final class Driver {
         if (print != null && !print.isEmpty() && print.indexOf('|') < 0) {
             print = "";
         }
-        for (int pass = 0; pass < 5; pass++) {
+        for (int pass = 0; pass < 6; pass++) {
             for (int k = 0; k < offered.size(); k++) {
                 AbstractCard c = offered.get(k);
                 if (c == null || used != null && used[k]) {
@@ -2812,6 +2812,15 @@ public final class Driver {
                 }
                 if ((print == null || print.isEmpty()) && pass == 4 && name != null
                         && name.equals(c.name)) {
+                    return c;
+                }
+                // 2.0.26 compatibility-first: the full print can differ only because a mod declared a
+                // volatile/cosmetic field that changed between the sandbox and the live frame. The
+                // core prefix (id/upgrade/cost/counters/base numbers/tags) is still exact, so accept
+                // that instead of refusing a card that is actually right there.
+                if (pass == 5 && print != null && !print.isEmpty()
+                        && (name == null || name.isEmpty() || name.equals(c.name))
+                        && print.startsWith(spirepilot.mirror.CardPrint.coreOf(c))) {
                     return c;
                 }
             }

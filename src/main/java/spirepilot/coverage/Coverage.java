@@ -443,11 +443,19 @@ public final class Coverage {
         int threw = 0;
         int outOfCombat = 0;
         int deprecated = 0;
+        int enemyOnly = 0;
         for (Class<?> c : classes) {
             if (isFramework(c)) {
                 continue;
             }
             total++;
+            // Downfall gives its enemy bosses CBR_* relics (AbstractCharbossRelic). They are
+            // owned by a charboss, never by the player; calling their hooks against the player
+            // is not a coverage gap and used to fill the report with false relic-threw rows.
+            if (isEnemyOnlyRelic(c)) {
+                enemyOnly++;
+                continue;
+            }
             lastItem = "relic " + c.getSimpleName();
             World w = base.fork();
             String outcome = "ok";
@@ -456,6 +464,7 @@ public final class Coverage {
             // Box rewrites the master deck, War Paint/Whetstone upgrade cards in it), so it cannot
             // run inside a combat sandbox and must not be counted as a combat coverage failure.
             String phase = "construct";
+            boolean setupDependent = false;
             try {
                 w.install();
                 Driver.begin();
@@ -464,8 +473,21 @@ public final class Coverage {
                     // can capture the live player.
                     r = (AbstractRelic) c.getConstructor().newInstance();
                     AbstractDungeon.player.relics.add(r);
+                    if (needsRunSelection(c)) {
+                        // BaseMod bottle relics (Automaton's BottledCode, Replay's BottledFlurry)
+                        // choose their card from the master deck during onEquip and store it in a
+                        // field. A synthetic combat relic has no grid answer, so its later hooks
+                        // legitimately fail on the unset card. Report it as run-level instead of
+                        // running the combat hooks against a half-equipped relic.
+                        setupDependent = true;
+                        throw new IllegalStateException("requires run-level card selection");
+                    }
                     phase = "onEquip";
                     r.onEquip();
+                    if (Driver.isAwaitingSelection()) {
+                        setupDependent = true;
+                        Driver.clearSelection();
+                    }
                     phase = "atPreBattle";
                     r.atPreBattle();
                     phase = "atBattleStart";
@@ -510,7 +532,7 @@ public final class Coverage {
                 deprecated++;
                 note("relic-deprecated", (r == null ? "-" : r.relicId) + " (" + c.getSimpleName()
                         + ") :: " + outcome);
-            } else if ("onEquip".equals(phase)) {
+            } else if ("onEquip".equals(phase) || setupDependent) {
                 // A run-level hook inside a combat sandbox: reported, but not counted as a combat
                 // failure (the row names the phase, so the log cannot imply the relic is broken).
                 outOfCombat++;
@@ -523,11 +545,32 @@ public final class Coverage {
             }
         }
         Log.info("relics: total=" + total + " exercised=" + exercised + " threw=" + threw
-                + " onEquip-outside-run=" + outOfCombat
+                + " outside-run=" + outOfCombat + " enemy-only=" + enemyOnly
                 + " deprecated=" + deprecated + " accounted=" + total + "/" + total);
         report("relic-threw", 30);
         report("relic-outside-run", 20);
         report("relic-deprecated", 10);
+    }
+
+    private static boolean isEnemyOnlyRelic(Class<?> c) {
+        for (Class<?> k = c; k != null && k != Object.class; k = k.getSuperclass()) {
+            if (k.getName().startsWith("charbosses.relics.")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean needsRunSelection(Class<?> c) {
+        for (Class<?> k = c; k != null && k != Object.class; k = k.getSuperclass()) {
+            Class<?>[] ifaces = k.getInterfaces();
+            for (int i = 0; i < ifaces.length; i++) {
+                if ("basemod.abstracts.CustomBottleRelic".equals(ifaces[i].getName())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------ monsters

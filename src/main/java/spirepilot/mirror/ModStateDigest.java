@@ -6,6 +6,7 @@ import com.megacrit.cardcrawl.characters.AbstractPlayer;
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 import com.megacrit.cardcrawl.monsters.AbstractMonster;
 import com.megacrit.cardcrawl.orbs.AbstractOrb;
+import com.megacrit.cardcrawl.relics.AbstractRelic;
 import spirepilot.util.Provenance;
 
 import java.lang.reflect.Field;
@@ -40,6 +41,7 @@ public final class ModStateDigest {
     }
 
     private static final Map<Class<?>, Field[]> STATE_FIELDS = new WeakHashMap<Class<?>, Field[]>();
+    private static final Map<Class<?>, Field[]> RELIC_FIELDS = new WeakHashMap<Class<?>, Field[]>();
     private static final Map<String, Class<?>> CLASSES = new HashMap<String, Class<?>>();
     private static final Map<String, Field> STATIC_FIELDS = new HashMap<String, Field>();
 
@@ -48,6 +50,19 @@ public final class ModStateDigest {
             "Skeleton", "Animation", "Render", "Hitbox", "VFX", "Sprite", "Flash", "Font",
             "JSON", "URL", "Img", "Preview", "Hover", "Tip", "Description", "Offset",
             "currentJson", "atlasURL", "jsonURL", "current_x", "current_y", "target_x", "target_y"
+    };
+
+    /**
+     * Compatibility first: a mod relic's drawing/animation fields can change on a live frame while
+     * its sandbox copy is frozen, and comparing them would block an otherwise valid play. Be
+     * deliberately broad here; a missed cosmetic field is harmless, a false drift is not.
+     */
+    private static final String[] RELIC_UI_PARTS_LOWER = {
+            "timer", "angle", "scale", "alpha", "transparency", "color", "colour", "texture",
+            "atlas", "skeleton", "animation", "anim", "render", "hitbox", "vfx", "sprite",
+            "flash", "font", "json", "url", "img", "image", "preview", "hover", "tip",
+            "description", "desc", "offset", "rotation", "frame", "pulse", "glow", "tween",
+            "fade", "particle", "sound", "sfx", "currentx", "currenty", "targetx", "targety"
     };
 
     public static String digest() {
@@ -157,86 +172,97 @@ public final class ModStateDigest {
             return "";
         }
         boolean game = Provenance.isGame(c.getClass());
-        String mods = cardModsSummary(c);
-        if (game && mods.isEmpty()) {
+        if (game && cardModsSummary(c).isEmpty()) {
             return "";
         }
-        return "~" + hash(cardState(c) + (mods.isEmpty() ? "" : "|mods=" + mods));
+        return "~" + hash(CardPrint.digestOf(c));
     }
 
     /**
-     * Stable identity of a mod card for digest purposes. CardPrint.of carries every scalar field,
-     * including live/turn derived values on Downfall cards (Champ's isCoolModified/reInitDescription,
-     * Awakened's secondDamage/trig_chant) and costForTurn, which the exhaust-pile settle resets at a
-     * different frame than the live animation. Hash only the base numbers, misc/tags/mods and the
-     * card's own non-derived counters.
+     * 2.0.26: per-relic state the digest otherwise omits for modded relics (a Replay relic's
+     * {@code usedThisFight}, an Automaton relic's {@code activated}, a bottle relic's selected
+     * card). Vanilla relics keep the old {@code relicId}/{@code counter} digest so base-game
+     * digests stay byte-identical.
      */
-    private static String cardState(AbstractCard c) {
-        StringBuilder sb = new StringBuilder(64);
-        sb.append(c.cardID);
-        if (c.upgraded) {
-            sb.append('+');
+    public static String relicExtra(AbstractRelic r) {
+        if (r == null) {
+            return "";
         }
-        sb.append("|m=").append(c.misc)
-                .append("|c=").append(c.cost)
-                .append("|d=").append(c.baseDamage)
-                .append("|b=").append(c.baseBlock)
-                .append("|g=").append(c.baseMagicNumber)
-                .append("|heal=").append(c.baseHeal)
-                .append("|draw=").append(c.baseDraw)
-                .append("|disc=").append(c.baseDiscard);
-        try {
-            if (c.tags != null && !c.tags.isEmpty()) {
-                List<String> tags = new ArrayList<String>();
-                for (Object t : c.tags) {
-                    tags.add(String.valueOf(t));
-                }
-                Collections.sort(tags);
-                sb.append("|tags=").append(tags);
-            }
-        } catch (Throwable ignored) {
-            // tags optional
+        if (Provenance.isGame(r.getClass())) {
+            return "";
         }
-        Field[] fs = cardStateFields(c.getClass());
-        for (int i = 0; i < fs.length; i++) {
+        String fields = relicFieldSummary(r);
+        if (r.counter == 0 && !r.usedUp && fields.isEmpty()) {
+            return "";
+        }
+        StringBuilder raw = new StringBuilder();
+        raw.append("counter=").append(r.counter);
+        if (r.usedUp) {
+            raw.append(",usedUp=true");
+        }
+        if (!fields.isEmpty()) {
+            raw.append(',').append(fields);
+        }
+        return "@" + hash(raw.toString());
+    }
+
+    private static String relicFieldSummary(AbstractRelic r) {
+        Field[] fields = relicFields(r.getClass());
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < fields.length; i++) {
+            Field f = fields[i];
+            Object v;
             try {
-                Object v = fs[i].get(c);
-                if (v != null) {
-                    sb.append('|').append(fs[i].getName()).append('=').append(v);
-                }
-            } catch (Throwable ignored) {
-                // one unreadable field must not break the key
+                v = f.get(r);
+            } catch (Throwable t) {
+                continue;
             }
+            if (v == null) {
+                continue;
+            }
+            if (!(v instanceof AbstractCard || v instanceof CardGroup || v instanceof Collection
+                    || v instanceof Map || isScalarType(v.getClass()))) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(f.getName()).append('=').append(summarize(v, 0));
         }
         return sb.toString();
     }
 
-    private static final Map<Class<?>, Field[]> CARD_STATE_FIELDS =
-            new WeakHashMap<Class<?>, Field[]>();
-
-    private static Field[] cardStateFields(Class<?> type) {
-        Field[] cached = CARD_STATE_FIELDS.get(type);
+    private static Field[] relicFields(Class<?> k) {
+        Field[] cached = RELIC_FIELDS.get(k);
         if (cached != null) {
             return cached;
         }
         List<Field> out = new ArrayList<Field>();
-        for (Class<?> k = type; k != null && k != AbstractCard.class; k = k.getSuperclass()) {
+        for (Class<?> c = k; c != null && c != Object.class; c = c.getSuperclass()) {
+            if (Provenance.isGame(c)) {
+                continue;
+            }
             Field[] declared;
             try {
-                declared = k.getDeclaredFields();
+                declared = c.getDeclaredFields();
             } catch (Throwable t) {
-                break;
+                continue;
             }
             for (int i = 0; i < declared.length; i++) {
                 Field f = declared[i];
                 int mods = f.getModifiers();
-                if (Modifier.isStatic(mods) || Modifier.isTransient(mods) || f.isSynthetic()) {
+                if (Modifier.isStatic(mods) || Modifier.isTransient(mods) || Modifier.isFinal(mods)
+                        || f.isSynthetic()) {
                     continue;
                 }
-                if (!isScalarType(f.getType())) {
+                if (relicUiName(f.getName())) {
                     continue;
                 }
-                if (!stableCardField(f.getName())) {
+                Class<?> t = f.getType();
+                if (!(isScalarType(t) || Collection.class.isAssignableFrom(t)
+                        || Map.class.isAssignableFrom(t)
+                        || AbstractCard.class.isAssignableFrom(t)
+                        || CardGroup.class.isAssignableFrom(t))) {
                     continue;
                 }
                 try {
@@ -255,24 +281,8 @@ public final class ModStateDigest {
             }
         });
         cached = out.toArray(new Field[0]);
-        CARD_STATE_FIELDS.put(type, cached);
+        RELIC_FIELDS.put(k, cached);
         return cached;
-    }
-
-    private static boolean stableCardField(String n) {
-        if (n.contains("Modified") || n.contains("Description") || n.contains("Path")
-                || n.contains("String") || n.contains("Art") || n.startsWith("reInit")
-                || n.startsWith("trig_")) {
-            return false;
-        }
-        if (!n.startsWith("base") && !n.startsWith("my")) {
-            if (n.endsWith("Damage") || n.endsWith("Block") || n.endsWith("Magic")
-                    || n.endsWith("MagicNumber") || n.endsWith("Heal")
-                    || n.endsWith("Draw") || n.endsWith("Discard")) {
-                return false;
-            }
-        }
-        return true;
     }
 
     // ------------------------------------------------------------------ specific state
@@ -544,6 +554,20 @@ public final class ModStateDigest {
         return cached;
     }
 
+    private static boolean relicUiName(String n) {
+        if ("x".equals(n) || "y".equals(n) || "lx".equals(n) || "ly".equals(n)
+                || "p".equals(n) || "player".equals(n)) {
+            return true;
+        }
+        String lower = n.toLowerCase(java.util.Locale.ROOT);
+        for (int i = 0; i < RELIC_UI_PARTS_LOWER.length; i++) {
+            if (lower.contains(RELIC_UI_PARTS_LOWER[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean uiName(String n) {
         if ("x".equals(n) || "y".equals(n) || "lx".equals(n) || "ly".equals(n)
                 || "p".equals(n) || "player".equals(n)) {
@@ -567,15 +591,10 @@ public final class ModStateDigest {
         if (c == null) {
             return "null";
         }
-        String raw = cardState(c);
-        String mods = cardModsSummary(c);
-        if (!mods.isEmpty()) {
-            raw = raw + "|mods=" + mods;
-        }
-        return c.cardID + "#" + hash(raw);
+        return c.cardID + "#" + hash(CardPrint.digestOf(c));
     }
 
-    private static String cardModsSummary(AbstractCard c) {
+    static String cardModsSummary(AbstractCard c) {
         try {
             Object mods = basemod.helpers.CardModifierManager.modifiers(c);
             if (!(mods instanceof List)) {

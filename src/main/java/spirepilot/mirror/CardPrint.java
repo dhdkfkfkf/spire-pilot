@@ -6,8 +6,10 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -29,9 +31,10 @@ import java.util.WeakHashMap;
  * apart from the uuid); two cards with different prints are not, and a plan that named one must never
  * be executed with the other.
  *
- * <p>Tier A (compared): cardID, upgrade, cost / costForTurn, freeToPlayOnce, misc, the base numbers
- * (damage, block, magic, heal, draw, discard), damageTypeForTurn, plus every scalar field the card's
- * own class adds (so a mod's counter is covered without naming the mod).
+ * <p>Tier A (compared): cardID, upgrade, cost / costForTurn (print only), freeToPlayOnce, misc, the base
+ * numbers (damage, block, magic, heal, draw, discard), damageTypeForTurn (print only), tags, card
+ * modifiers, plus every stable scalar field the card's own class adds (so a mod's counter is covered
+ * without naming the mod).
  *
  * <p>Tier B (NOT compared here, but written into the log when it disagrees with the library
  * definition): type / color / rarity / target / exhaust / ethereal / innate / retain ... they are
@@ -40,11 +43,17 @@ import java.util.WeakHashMap;
  *
  * <p>Tier C (never compared): uuid, position/scale/angle/transparency, colours, textures, portraits,
  * glow/hover/selection flags, description text, price, {@code energyOnUse} (that is the INPUT of this
- * play, carried by the action, not a property of the card).
+ * play, carried by the action, not a property of the card), and transient cost/display bookkeeping.
+ *
+ * <p>{@link #stableOf} is the same full identity without the per-turn fields the exhaust-pile settle
+ * resets at a different frame ({@code costForTurn}, {@code damageTypeForTurn}). {@link #digestOf} is
+ * the more conservative form used in {@link Digest}: compatibility first, so only core facts and
+ * mod fields that pass a broad presentation/volatility filter are compared, while {@link #coreOf}
+ * is the tolerant prefix used as a selection-matching fallback.
  */
 public final class CardPrint {
 
-    /** Names already rendered by {@link #of}: never repeat them through the reflection pass. */
+    /** Names already rendered by {@link #identity}: never repeat them through the reflection pass. */
     private static final Set<String> EXPLICIT = new HashSet<String>(java.util.Arrays.asList(
             "uuid", "cardID", "name", "originalName", "rawDescription", "description", "cantUseMessage",
             // Fengyun 1.0.12: baseDescription is the unrendered text template (the rendered
@@ -69,6 +78,14 @@ public final class CardPrint {
             // start and cleared at the next one; comparing it made two copies of one card look like
             // different physical cards to the selection matcher.
             "showRetainHint",
+            // Framework/UI initialization state: the texture path and CustomCard's one-time modifier
+            // initialization flag are not card facts.
+            "modsInitialized", "textureImg", "textureOrbSmallImg", "textureOrbLargeImg",
+            "textureBackgroundSmallImg", "textureBackgroundLargeImg", "textureBannerSmallImg",
+            "textureBannerLargeImg",
+            // Fengyun's per-turn cost caches. Their effect is already in cost/costForTurn; hashing
+            // them made exhausted cards diverge depending on which frame ran update().
+            "freeThisTurn", "harmonyCostApplied", "conditionalCostApplied", "fengyunCostZeroed",
             // Decided by the card id (a mismatch here means the card DEFINITION changed, which the
             // library comparison reports separately, not that this copy differs from that one).
             "damageType", "target", "assetUrl"));
@@ -91,6 +108,24 @@ public final class CardPrint {
             // autopilot refused to play one that was right there in hand.
             "preview", "Preview", "Text", "text", "flavor", "Flavor"};
 
+    /**
+     * Names that are drawing/animation/bookkeeping on a mod card. The full print keeps them out
+     * already via {@link #EXPLICIT}/{@link #UI_NAMES}; the digest form is deliberately even more
+     * conservative (compatibility first): a missed gameplay counter is better than a cosmetic field
+     * that changes on live frames and makes the whole plan look diverged.
+     */
+    private static final String[] DIGEST_SKIP_LOWER = {
+            "modified", "description", "path", "string", "text", "art", "texture", "img",
+            "image", "color", "colour", "timer", "time", "frame", "anim", "flash", "glow",
+            "hover", "alpha", "scale", "angle", "rotation", "offset", "preview", "tip", "font",
+            "sound", "sfx", "vfx", "effect", "particle", "tween", "fade", "pulse", "list",
+            "cache", "temp", "display", "show", "hide", "selected", "highlight"
+    };
+
+    private static final int MODE_CORE = 0;
+    private static final int MODE_FULL = 1;
+    private static final int MODE_DIGEST = 2;
+
     private static final Map<Class<?>, Field[]> EXTRA =
             Collections.synchronizedMap(new WeakHashMap<Class<?>, Field[]>());
 
@@ -102,6 +137,37 @@ public final class CardPrint {
      * card state, different string the moment anything the game would act on differs.
      */
     public static String of(AbstractCard c) {
+        return identity(c, true, MODE_FULL);
+    }
+
+    /**
+     * The digest form of the same identity: no per-turn cost/damage-type fields, because the live
+     * exhaust animation resets those at a frame the sandbox does not reproduce. Piles whose cost is
+     * stable still print {@code costForTurn} through {@link Digest}'s cost annotation.
+     */
+    public static String stableOf(AbstractCard c) {
+        return identity(c, false, MODE_FULL);
+    }
+
+    /**
+     * 2.0.26 compatibility-first: the conservative state identity used inside {@link Digest}.
+     * It keeps the card's core facts (id/upgrade/cost/counters/base numbers/tags/mods) plus mod
+     * fields that survive a broad presentation/volatility filter, but never includes the full
+     * reflection print. A volatile mod field must not abort a replay; see {@link ModStateDigest}.
+     */
+    public static String digestOf(AbstractCard c) {
+        return identity(c, false, MODE_DIGEST);
+    }
+
+    /**
+     * The prefix shared by every print of the card before mod-declared extras: used as a tolerant
+     * fallback when a plan print differs only in a cosmetic/volatile reflection field.
+     */
+    public static String coreOf(AbstractCard c) {
+        return identity(c, true, MODE_CORE);
+    }
+
+    private static String identity(AbstractCard c, boolean liveTurnCost, int mode) {
         if (c == null) {
             return "?";
         }
@@ -110,24 +176,34 @@ public final class CardPrint {
         if (c.upgraded) {
             sb.append('+');
         }
-        sb.append("|c=").append(c.cost).append('/').append(c.costForTurn);
+        sb.append("|c=").append(c.cost);
+        if (liveTurnCost) {
+            sb.append('/').append(c.costForTurn);
+        }
         sb.append("|m=").append(c.misc);
         if (c.freeToPlayOnce) {
             sb.append("|free");
         }
         sb.append("|d=").append(c.baseDamage).append("|b=").append(c.baseBlock)
-                .append("|g=").append(c.baseMagicNumber);
-        if (c.baseHeal != 0) {
-            sb.append("|h=").append(c.baseHeal);
+                .append("|g=").append(c.baseMagicNumber)
+                .append("|h=").append(c.baseHeal)
+                .append("|r=").append(c.baseDraw)
+                .append("|x=").append(c.baseDiscard);
+        if (liveTurnCost) {
+            sb.append("|t=").append(c.damageTypeForTurn == null ? "" : c.damageTypeForTurn.name());
         }
-        if (c.baseDraw != 0) {
-            sb.append("|r=").append(c.baseDraw);
+        appendTags(sb, c);
+        if (mode == MODE_FULL) {
+            appendExtras(sb, c);
+        } else if (mode == MODE_DIGEST) {
+            appendDigestExtras(sb, c);
         }
-        if (c.baseDiscard != 0) {
-            sb.append("|x=").append(c.baseDiscard);
+        if (mode != MODE_CORE) {
+            String mods = ModStateDigest.cardModsSummary(c);
+            if (!mods.isEmpty()) {
+                sb.append("|mods=").append(mods.replace('|', ';'));
+            }
         }
-        sb.append("|t=").append(c.damageTypeForTurn == null ? "" : c.damageTypeForTurn.name());
-        appendExtras(sb, c);
         return sb.toString();
     }
 
@@ -157,7 +233,22 @@ public final class CardPrint {
         return sb.toString();
     }
 
-    /** Every scalar field the card's own class (or a mod's subclass) adds, as {@code |name=value}. */
+    private static void appendTags(StringBuilder sb, AbstractCard c) {
+        try {
+            if (c.tags != null && !c.tags.isEmpty()) {
+                List<String> tags = new ArrayList<String>();
+                for (Object t : c.tags) {
+                    tags.add(String.valueOf(t));
+                }
+                Collections.sort(tags);
+                sb.append("|tags=").append(tags);
+            }
+        } catch (Throwable ignored) {
+            // tags optional
+        }
+    }
+
+    /** Every stable scalar field the card's own class (or a mod's subclass) adds, as {@code |name=value}. */
     private static void appendExtras(StringBuilder sb, AbstractCard c) {
         Field[] fields = extraFields(c.getClass());
         for (int i = 0; i < fields.length; i++) {
@@ -180,6 +271,40 @@ public final class CardPrint {
         }
     }
 
+    /** 2.0.26: conservative subset of {@link #appendExtras} for the digest/replay path. */
+    private static void appendDigestExtras(StringBuilder sb, AbstractCard c) {
+        Field[] fields = extraFields(c.getClass());
+        for (int i = 0; i < fields.length; i++) {
+            Field f = fields[i];
+            if (!digestFieldAllowed(f.getName())) {
+                continue;
+            }
+            Object v;
+            try {
+                v = f.get(c);
+            } catch (Throwable t) {
+                continue;
+            }
+            if (v == null) {
+                continue;
+            }
+            sb.append('|').append(f.getName()).append('=').append(v);
+        }
+    }
+
+    private static boolean digestFieldAllowed(String name) {
+        if (isDerivedName(name)) {
+            return false;
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        for (int i = 0; i < DIGEST_SKIP_LOWER.length; i++) {
+            if (lower.contains(DIGEST_SKIP_LOWER[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static Field[] extraFields(Class<?> type) {
         Field[] cached = EXTRA.get(type);
         if (cached != null) {
@@ -194,7 +319,8 @@ public final class CardPrint {
                         || Modifier.isTransient(f.getModifiers())) {
                     continue;
                 }
-                if (EXPLICIT.contains(f.getName()) || isUiName(f.getName())
+                String name = f.getName();
+                if (EXPLICIT.contains(name) || isUiName(name) || isDerivedName(name)
                         || !isScalar(f.getType())) {
                     continue;
                 }
@@ -211,9 +337,37 @@ public final class CardPrint {
                 break;
             }
         }
+        Collections.sort(out, new Comparator<Field>() {
+            @Override
+            public int compare(Field a, Field b) {
+                int c = a.getDeclaringClass().getName().compareTo(b.getDeclaringClass().getName());
+                return c != 0 ? c : a.getName().compareTo(b.getName());
+            }
+        });
         Field[] arr = out.toArray(new Field[0]);
         EXTRA.put(type, arr);
         return arr;
+    }
+
+    /**
+     * Non-base fields that mirror a derived stat or a per-turn cost flag for another card. They are
+     * gameplay bookkeeping the card's base numbers / costForTurn already carry; hashing them caused
+     * false live-vs-sandbox drift (Awakened/Champ cards, Fengyun exhaust bits).
+     */
+    private static boolean isDerivedName(String n) {
+        if (n.contains("Modified") || n.contains("Description") || n.contains("Path")
+                || n.contains("String") || n.contains("Art") || n.startsWith("reInit")
+                || n.startsWith("trig_")) {
+            return true;
+        }
+        if (!n.startsWith("base") && !n.startsWith("my")) {
+            if (n.endsWith("Damage") || n.endsWith("Block") || n.endsWith("Magic")
+                    || n.endsWith("MagicNumber") || n.endsWith("Heal")
+                    || n.endsWith("Draw") || n.endsWith("Discard")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isScalar(Class<?> t) {

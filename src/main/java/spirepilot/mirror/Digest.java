@@ -424,6 +424,11 @@ public final class Digest {
         // merged the same way), but any per-segment reader saw the player tokens as part of `t=`.
         s = s.replaceAll(" ph=[^\\s|]+", "").replaceAll(" q=[^\\s|]+", "")
                 .replaceAll(" use=[^\\s|]+", "").replaceAll(" end=[^\\s|]+", "");
+        // 2.0.26 compatibility-first: generic mod-relic state (@hash) stays in the search key so
+        // branches remain distinct, but is NOT a prediction-stable execution fact. Curated mod
+        // state (md=/fy=) remains hard; an unknown mod field that ticks or differs by one frame
+        // must not invalidate the rest of a plan. Same for any soft extra stamped with @.
+        s = s.replaceAll("@[0-9a-fA-F]+", "");
         return s;
     }
 
@@ -606,11 +611,14 @@ public final class Digest {
             }
             if (r == null) {
                 sb.append("?");
-            } else if (extras) {
-                // G2: fold the relic's counter in so a Nunchaku at 0 and at 7 differ.
-                sb.append(r.relicId).append('#').append(r.counter);
             } else {
-                sb.append(r.relicId);
+                String extra = ModStateDigest.relicExtra(r);
+                if (extras) {
+                    // G2: fold the relic's counter in so a Nunchaku at 0 and at 7 differ.
+                    sb.append(r.relicId).append('#').append(r.counter).append(extra);
+                } else {
+                    sb.append(r.relicId).append(extra);
+                }
             }
         }
         return sb.toString();

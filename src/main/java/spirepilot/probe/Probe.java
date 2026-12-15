@@ -11247,6 +11247,355 @@ public final class Probe {
             }
         });
 
+        Probe.core("S400 2.0.26: card identity ignores UI/bookkeeping fields and feeds the digest", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    if (!classPresent("com.fengyun.sts.cards.AbstractFengyunCard")) {
+                        Log.info("  S400 skipped: FengyunCard not loaded");
+                        return;
+                    }
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9400L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"fengyun:WindCloudGathering", "fengyun:TianDaoWuJi",
+                            "Defend_R", "Defend_R", "Defend_R"};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.beyond.GiantHead"};
+                    spec.playerClass = "com.fengyun.sts.characters.Fengyun";
+                    spec.playerClassEnum = (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass)
+                            Class.forName("com.fengyun.sts.characters.Fengyun$Enums").getField("FENGYUN").get(null);
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    spirepilot.drive.Driver.drain(4000, 800L);
+                    AbstractCard c = null;
+                    for (AbstractCard h : AbstractDungeon.player.hand.group) {
+                        if (h != null && "fengyun:WindCloudGathering".equals(h.cardID)) {
+                            c = h;
+                            break;
+                        }
+                    }
+                    Probe.check(c != null, "S400 the Fengyun card is in hand",
+                            "hand=" + AbstractDungeon.player.hand.group.size());
+                    if (c == null) {
+                        return;
+                    }
+                    String extra0 = spirepilot.mirror.ModStateDigest.cardExtra(c);
+                    String stable0 = spirepilot.mirror.CardPrint.stableOf(c);
+                    String print0 = spirepilot.mirror.CardPrint.of(c);
+                    Probe.check(!extra0.isEmpty(), "S400 a mod card carries a digest identity", extra0);
+
+                    Class<?> k = c.getClass();
+                    setField(c, "harmonyCostApplied", true);
+                    setField(c, "freeThisTurn", true);
+                    setField(c, "showRetainHint", true);
+                    setField(c, "conditionalCostApplied", true);
+                    setField(c, "fengyunCostZeroed", true);
+                    setField(c, "modsInitialized", true);
+                    setField(c, "baseDescription", "UI template");
+                    setField(c, "textureImg", "changed.png");
+                    Probe.check(spirepilot.mirror.ModStateDigest.cardExtra(c).equals(extra0)
+                                    && spirepilot.mirror.CardPrint.stableOf(c).equals(stable0)
+                                    && spirepilot.mirror.CardPrint.of(c).equals(print0),
+                            "S400 UI and per-turn cost flags do not change card identity",
+                            "extra=" + spirepilot.mirror.ModStateDigest.cardExtra(c)
+                                    + " print=" + spirepilot.mirror.CardPrint.of(c));
+
+                    int oldCostForTurn = c.costForTurn;
+                    c.costForTurn = c.cost + 3;
+                    Probe.check(!spirepilot.mirror.CardPrint.of(c).equals(print0)
+                                    && spirepilot.mirror.CardPrint.stableOf(c).equals(stable0)
+                                    && spirepilot.mirror.ModStateDigest.cardExtra(c).equals(extra0),
+                            "S400 costForTurn stays a live print fact, not a digest identity fact",
+                            "print=" + spirepilot.mirror.CardPrint.of(c) + " stable="
+                                    + spirepilot.mirror.CardPrint.stableOf(c));
+                    c.costForTurn = oldCostForTurn;
+
+                    int oldMisc = c.misc;
+                    c.misc = 7;
+                    Probe.check(!spirepilot.mirror.ModStateDigest.cardExtra(c).equals(extra0)
+                                    && !spirepilot.mirror.CardPrint.stableOf(c).equals(stable0)
+                                    && !spirepilot.mirror.CardPrint.of(c).equals(print0),
+                            "S400 a real card counter changes both print and digest identity",
+                            "extra=" + spirepilot.mirror.ModStateDigest.cardExtra(c));
+                    c.misc = oldMisc;
+
+                    java.lang.reflect.Field qi = findField(c.getClass(), "qiCostReduction");
+                    int oldQi = qi == null ? 0 : qi.getInt(c);
+                    if (qi != null) {
+                        qi.setInt(c, oldQi + 2);
+                    }
+                    Probe.check(qi != null && !spirepilot.mirror.ModStateDigest.cardExtra(c).equals(extra0)
+                                    && !spirepilot.mirror.CardPrint.of(c).equals(print0),
+                            "S400 a gameplay-affecting mod field stays in the shared identity",
+                            "extra=" + spirepilot.mirror.ModStateDigest.cardExtra(c));
+                    if (qi != null) {
+                        qi.setInt(c, oldQi);
+                    }
+                } catch (Throwable t) {
+                    Probe.check(false, "S400 ran without throwing", String.valueOf(t));
+                }
+            }
+
+            private void setField(AbstractCard card, String name, Object value) throws Exception {
+                java.lang.reflect.Field f = findField(card.getClass(), name);
+                if (f == null) {
+                    return;
+                }
+                if (value instanceof Boolean) {
+                    f.setBoolean(card, ((Boolean) value).booleanValue());
+                } else if (value instanceof String) {
+                    f.set(card, value);
+                } else {
+                    f.set(card, value);
+                }
+            }
+
+            private java.lang.reflect.Field findField(Class<?> type, String name) throws Exception {
+                for (Class<?> k = type; k != null && k != Object.class; k = k.getSuperclass()) {
+                    try {
+                        java.lang.reflect.Field f = k.getDeclaredField(name);
+                        f.setAccessible(true);
+                        return f;
+                    } catch (NoSuchFieldException ignored) {
+                        // keep walking
+                    }
+                }
+                return null;
+            }
+        });
+
+        Probe.core("S401 2.0.26: mod relic state enters the digest and non-player relics are classified", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    com.megacrit.cardcrawl.relics.AbstractRelic vanilla =
+                            new com.megacrit.cardcrawl.relics.BurningBlood();
+                    Probe.check(spirepilot.mirror.ModStateDigest.relicExtra(vanilla).isEmpty(),
+                            "S401 vanilla relic digest stays byte-identical", "");
+
+                    boolean tested = false;
+                    if (classPresent("com.megacrit.cardcrawl.mod.replay.relics.Accelerometer")) {
+                        com.megacrit.cardcrawl.relics.AbstractRelic r =
+                                (com.megacrit.cardcrawl.relics.AbstractRelic) Class.forName(
+                                        "com.megacrit.cardcrawl.mod.replay.relics.Accelerometer")
+                                        .getConstructor().newInstance();
+                        String before = spirepilot.mirror.ModStateDigest.relicExtra(r);
+                        java.lang.reflect.Method relicDigest = spirepilot.mirror.Digest.class
+                                .getDeclaredMethod("relics", java.util.List.class, boolean.class);
+                        relicDigest.setAccessible(true);
+                        java.util.List<com.megacrit.cardcrawl.relics.AbstractRelic> one =
+                                java.util.Collections.singletonList(r);
+                        String keyBefore = String.valueOf(relicDigest.invoke(null, one, false));
+                        String execBefore = String.valueOf(relicDigest.invoke(null, one, true));
+                        java.lang.reflect.Field used = null;
+                        for (Class<?> k = r.getClass(); k != null && k != Object.class; k = k.getSuperclass()) {
+                            try {
+                                used = k.getDeclaredField("usedThisFight");
+                                break;
+                            } catch (NoSuchFieldException ignored) {
+                                // keep walking
+                            }
+                        }
+                        Probe.check(!before.isEmpty() && used != null,
+                                "S401 a mod relic with a custom field has a digest extra",
+                                "before=" + before + " field=" + used);
+                        if (used != null) {
+                            used.setAccessible(true);
+                            used.setBoolean(r, !used.getBoolean(r));
+                        }
+                        String after = spirepilot.mirror.ModStateDigest.relicExtra(r);
+                        String keyAfter = String.valueOf(relicDigest.invoke(null, one, false));
+                        String execAfter = String.valueOf(relicDigest.invoke(null, one, true));
+                        Probe.check(!before.equals(after) || used == null,
+                                "S401 a gameplay-affecting relic field changes the digest extra",
+                                "before=" + before + " after=" + after);
+                        Probe.check(!keyBefore.equals(keyAfter) && !execBefore.equals(execAfter),
+                                "S401 relic state appears in both search and execution digests",
+                                "key=" + keyBefore + " -> " + keyAfter
+                                        + " exec=" + execBefore + " -> " + execAfter);
+                        tested = true;
+                    }
+                    if (!tested) {
+                        Log.info("  S401 skipped Replay relic checks: Accelerometer not loaded");
+                    }
+
+                    if (classPresent("charbosses.relics.CBR_Abacus")) {
+                        java.lang.reflect.Method enemyOnly = spirepilot.coverage.Coverage.class
+                                .getDeclaredMethod("isEnemyOnlyRelic", Class.class);
+                        enemyOnly.setAccessible(true);
+                        boolean cbr = ((Boolean) enemyOnly.invoke(null,
+                                Class.forName("charbosses.relics.CBR_Abacus"))).booleanValue();
+                        boolean player = ((Boolean) enemyOnly.invoke(null,
+                                Class.forName("com.megacrit.cardcrawl.relics.BurningBlood")))
+                                .booleanValue();
+                        Probe.check(cbr && !player,
+                                "S401 Downfall boss relics are enemy-only while player relics are not",
+                                "cbr=" + cbr + " player=" + player);
+                    }
+                    if (classPresent("automaton.relics.BottledCode")) {
+                        java.lang.reflect.Method runSelection = spirepilot.coverage.Coverage.class
+                                .getDeclaredMethod("needsRunSelection", Class.class);
+                        runSelection.setAccessible(true);
+                        boolean bottle = ((Boolean) runSelection.invoke(null,
+                                Class.forName("automaton.relics.BottledCode"))).booleanValue();
+                        boolean normal = ((Boolean) runSelection.invoke(null,
+                                Class.forName("com.megacrit.cardcrawl.relics.BurningBlood")))
+                                .booleanValue();
+                        Probe.check(bottle && !normal,
+                                "S401 bottle relics are classified as run-level selection",
+                                "bottle=" + bottle + " normal=" + normal);
+                    }
+                } catch (Throwable t) {
+                    Probe.check(false, "S401 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S402 2.0.26: soft mod extras do not block execution and selection tolerates volatile fields", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    String a = "t=1 | P hp=10/80 b=0 e=3 st=- pw=- rl=Replay:Accelerometer#-1@abc123 or=- H=Strike_R D= X= E=";
+                    String b = "t=1 | P hp=10/80 b=0 e=3 st=- pw=- rl=Replay:Accelerometer#-1@def456 or=- H=Strike_R D= X= E=";
+                    Probe.check(spirepilot.mirror.Digest.stable(a)
+                                    .equals(spirepilot.mirror.Digest.stable(b)),
+                            "S402 soft relic state is stripped from prediction-stable digest",
+                            spirepilot.mirror.Digest.stable(a));
+                    Probe.check(spirepilot.mirror.Digest.classifyForExecution(a, b)
+                                    == spirepilot.mirror.Digest.Diff.NONE,
+                            "S402 a soft relic state difference does not diverge execution",
+                            String.valueOf(spirepilot.mirror.Digest.classifyForExecution(a, b)));
+
+                    AbstractCard strike = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Strike_R");
+                    AbstractCard upgraded = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Strike_R");
+                    upgraded.upgrade();
+                    Probe.check(spirepilot.mirror.CardPrint.of(strike)
+                                    .startsWith(spirepilot.mirror.CardPrint.coreOf(strike)),
+                            "S402 full print starts with the core identity", "");
+                    java.lang.reflect.Method match = spirepilot.drive.Driver.class.getDeclaredMethod(
+                            "matchOffered", java.util.List.class, boolean[].class,
+                            String.class, String.class, String.class, String.class);
+                    match.setAccessible(true);
+                    AbstractCard matched = (AbstractCard) match.invoke(null,
+                            java.util.Collections.singletonList(strike), null,
+                            strike.cardID, strike.name, null,
+                            spirepilot.mirror.CardPrint.of(strike) + "|volatileThing=1");
+                    Probe.check(matched == strike,
+                            "S402 selection falls back to core identity when only a volatile field differs", "");
+                    AbstractCard wrong = (AbstractCard) match.invoke(null,
+                            java.util.Collections.singletonList(strike), null,
+                            upgraded.cardID, upgraded.name, null,
+                            spirepilot.mirror.CardPrint.of(upgraded));
+                    Probe.check(wrong == null,
+                            "S402 core fallback still refuses a different upgrade state", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S402 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S399 2.0.26: presentation MathUtils.random calls stay out of gameplay", new Runnable(){
+            @Override
+            public void run() {
+                // 2.0.25 report: Reliquary BallBearing calls MathUtils.randomBoolean() in onShuffle.
+                // Live frame VFX advanced the global RNG between plan and execution; the plan
+                // expected Flash of Steel, live produced Finesse. Screens/effects now run on a
+                // presentation stream while AbstractDungeon.update's combat room update uses the
+                // mirrored gameplay stream.
+                java.util.Random old = com.badlogic.gdx.math.MathUtils.random;
+                try {
+                    com.badlogic.gdx.math.MathUtils.random =
+                            new com.badlogic.gdx.math.RandomXS128(1234567L);
+                    spirepilot.guard.patches.MathRandomSplitPatch.resetForTest();
+                    spirepilot.guard.patches.MathRandomSplitPatch.ensureInstalled();
+                    spirepilot.guard.patches.MathRandomSplitPatch.DungeonUpdate.prefix();
+                    // Lots of presentation calls: effects, particles, UI animations.
+                    for (int i = 0; i < 50; i++) {
+                        com.badlogic.gdx.math.MathUtils.randomBoolean();
+                        com.badlogic.gdx.math.MathUtils.random(100000);
+                    }
+                    spirepilot.guard.patches.MathRandomSplitPatch.RoomUpdate.prefix();
+                    int gameplay = com.badlogic.gdx.math.MathUtils.random(100000);
+                    spirepilot.guard.patches.MathRandomSplitPatch.RoomUpdate.postfix();
+                    spirepilot.guard.patches.MathRandomSplitPatch.DungeonUpdate.postfix();
+                    com.badlogic.gdx.math.RandomXS128 fresh =
+                            new com.badlogic.gdx.math.RandomXS128(1234567L);
+                    int expected = fresh.nextInt(100001);
+                    int afterFrame = com.badlogic.gdx.math.MathUtils.random(100000);
+                    int expectedNext = fresh.nextInt(100001);
+                    Probe.check(gameplay == expected && afterFrame == expectedNext,
+                            "S399 presentation calls do not advance the gameplay MathUtils stream",
+                            "gameplay=" + gameplay + "/" + expected + " next=" + afterFrame
+                                    + "/" + expectedNext);
+                } catch (Throwable t) {
+                    Probe.check(false, "S399 ran without throwing", String.valueOf(t));
+                } finally {
+                    com.badlogic.gdx.math.MathUtils.random = old;
+                    spirepilot.guard.patches.MathRandomSplitPatch.resetForTest();
+                }
+            }
+        });
+
+        Probe.core("S398 2.0.26: MathUtils and game RNG state survives a world fork", new Runnable(){
+            @Override
+            public void run() {
+                // Player report 2026-12-15 (2.0.25): Reliquary's BallBearing relic adds
+                // MathUtils.randomBoolean() ? Finesse : Flash of Steel on shuffle. The plan expected
+                // Flash of Steel, live got Finesse although AbstractDungeon RNG counters matched.
+                java.util.Random oldMath = com.badlogic.gdx.math.MathUtils.random;
+                com.megacrit.cardcrawl.random.Random oldCard = AbstractDungeon.cardRandomRng;
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9398L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Defend_R", "Bash"};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    spirepilot.drive.Driver.drain(4000, 800L);
+
+                    com.badlogic.gdx.math.MathUtils.random =
+                            new com.badlogic.gdx.math.RandomXS128(123456789L);
+                    World w = World.captureLive();
+                    boolean sb1;
+                    int si1;
+                    try {
+                        w.install();
+                        sb1 = com.badlogic.gdx.math.MathUtils.randomBoolean();
+                        si1 = com.badlogic.gdx.math.MathUtils.random(100000);
+                    } finally {
+                        try { w.uninstall(); } catch (Throwable ignored) {}
+                    }
+                    boolean lb1 = com.badlogic.gdx.math.MathUtils.randomBoolean();
+                    int li1 = com.badlogic.gdx.math.MathUtils.random(100000);
+                    Probe.check(sb1 == lb1 && si1 == li1,
+                            "S398 MathUtils.random clone continues the same stream as live",
+                            "sandbox=" + sb1 + "/" + si1 + " live=" + lb1 + "/" + li1);
+
+                    AbstractDungeon.cardRandomRng =
+                            new com.megacrit.cardcrawl.random.Random(Long.valueOf(987654321L));
+                    World w2 = World.captureLive();
+                    int sa;
+                    int sb;
+                    try {
+                        w2.install();
+                        sa = AbstractDungeon.cardRandomRng.random(100000);
+                        sb = AbstractDungeon.cardRandomRng.random(100000);
+                    } finally {
+                        try { w2.uninstall(); } catch (Throwable ignored) {}
+                    }
+                    int la = AbstractDungeon.cardRandomRng.random(100000);
+                    int lb = AbstractDungeon.cardRandomRng.random(100000);
+                    Probe.check(sa == la && sb == lb,
+                            "S398 cardRandomRng clone continues the same stream as live",
+                            "sandbox=" + sa + "/" + sb + " live=" + la + "/" + lb);
+                } catch (Throwable t) {
+                    Probe.check(false, "S398 ran without throwing", String.valueOf(t));
+                } finally {
+                    com.badlogic.gdx.math.MathUtils.random = oldMath;
+                    AbstractDungeon.cardRandomRng = oldCard;
+                }
+            }
+        });
+
         Probe.core("S397 2.0.25: intent damage counts only attack intents", new Runnable(){
             @Override
             public void run() {
