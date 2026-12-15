@@ -313,6 +313,80 @@ public final class PanelLayout {
         return HEADER_H * scale;
     }
 
+    /**
+     * The header gear button: same icon size as the report button, placed immediately to its left
+     * with a small gap. It is intentionally not an {@link #IDS} entry -- the main button grid keeps
+     * its existing layout and ordering.
+     */
+    public static float[] gearRect(float screenWidth, float screenHeight, float scale) {
+        float[] rr = reportRect(screenWidth, screenHeight, scale);
+        float gap = 6.0f * scale;
+        return new float[]{rr[0] - gap - rr[2], rr[1], rr[2], rr[3]};
+    }
+
+    /** True when the point is on the header's gear button; never while collapsed or hidden. */
+    public static boolean hitTestGear(float mx, float my, float screenWidth, float screenHeight,
+                                      float scale, boolean collapsed) {
+        if (collapsed) {
+            return false;
+        }
+        float[] r = gearRect(screenWidth, screenHeight, scale);
+        return inside(mx, my, r[0], r[1], r[2], r[3]);
+    }
+
+    private static final float SETTINGS_H = 118.0f;
+    private static final float SETTINGS_PAD = 12.0f;
+    private static final float SETTINGS_CLOSE = 20.0f;
+    private static final float SETTINGS_SWITCH_W = 64.0f;
+    private static final float SETTINGS_SWITCH_H = 24.0f;
+    private static final float SETTINGS_GAP = 6.0f;
+
+    /** The lightweight settings popup under the title bar: {x, bottom, w, h}. */
+    public static float[] settingsRect(float screenWidth, float screenHeight, float scale) {
+        float top = y0(screenHeight, scale)
+                - (HEADER_H + SETTINGS_GAP) * scale;
+        return new float[]{x0(screenWidth, scale) + PAD * scale,
+                top - SETTINGS_H * scale,
+                (WIDTH - 2.0f * PAD) * scale,
+                SETTINGS_H * scale};
+    }
+
+    /** Close button (top-right) of the settings popup. */
+    public static float[] settingsCloseRect(float screenWidth, float screenHeight, float scale) {
+        float[] r = settingsRect(screenWidth, screenHeight, scale);
+        float w = SETTINGS_CLOSE * scale;
+        float h = SETTINGS_CLOSE * scale;
+        return new float[]{r[0] + r[2] - SETTINGS_PAD * scale - w,
+                r[1] + r[3] - 8.0f * scale - h, w, h};
+    }
+
+    /** Toggle switch hit area of the settings popup. */
+    public static float[] settingsToggleRect(float screenWidth, float screenHeight, float scale) {
+        float[] r = settingsRect(screenWidth, screenHeight, scale);
+        float w = SETTINGS_SWITCH_W * scale;
+        float h = SETTINGS_SWITCH_H * scale;
+        return new float[]{r[0] + r[2] - SETTINGS_PAD * scale - w,
+                r[1] + 42.0f * scale, w, h};
+    }
+
+    public static boolean insideSettings(float mx, float my, float screenWidth, float screenHeight,
+                                         float scale) {
+        float[] r = settingsRect(screenWidth, screenHeight, scale);
+        return inside(mx, my, r[0], r[1], r[2], r[3]);
+    }
+
+    public static boolean hitTestSettingsClose(float mx, float my, float screenWidth,
+                                               float screenHeight, float scale) {
+        float[] r = settingsCloseRect(screenWidth, screenHeight, scale);
+        return inside(mx, my, r[0], r[1], r[2], r[3]);
+    }
+
+    public static boolean hitTestSettingsToggle(float mx, float my, float screenWidth,
+                                                float screenHeight, float scale) {
+        float[] r = settingsToggleRect(screenWidth, screenHeight, scale);
+        return inside(mx, my, r[0], r[1], r[2], r[3]);
+    }
+
     /** Height of the structured status block the renderer paints (three rows + a progress bar). */
     public static float statusHeight(float scale) {
         return STATUS_H * scale;

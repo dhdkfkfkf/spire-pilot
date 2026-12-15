@@ -34,6 +34,7 @@ import spirepilot.search.PostCombatHealing;
 import spirepilot.search.Prefetch;
 import spirepilot.search.Solver;
 import spirepilot.ui.AutoPace;
+import spirepilot.ui.AutoStart;
 import spirepilot.ui.DeepBudget;
 import spirepilot.ui.Hud;
 import spirepilot.ui.ViewState;
@@ -77,6 +78,15 @@ public final class Gameplay {
      * a real fight advances between solves, which resets the counter (see resetAutoReplans).
      */
     private static final int FULL_AUTO_MAX_REPLANS = 8;
+
+    // ---- 2.0.27 开战自动启动 ----------------------------------------------------------------
+    // Long-lived preference is AutoStart.enabled(); these two fields are per-combat only.
+    // pending: this new combat was entered while the preference was on.
+    // triggered: auto-start has already been attempted this combat (started, queued or skipped);
+    //            a manual stop must not clear it, or the next frame would restart what the player
+    //            just stopped.
+    private static boolean autoStartPendingThisCombat;
+    private static boolean autoStartTriggeredThisCombat;
 
     /**
      * P2-14: wall clock of the earliest moment the next autoplay action may run.
@@ -2167,6 +2177,11 @@ public final class Gameplay {
                         // with a fresh one, so one bad simulation cannot eat the next fight's.
                         origin = ContentOrigin.inspect();
                         Gameplay.noteCalibrationFightStart();
+                        // Latch the long-lived setting at the new-combat boundary. Turning it on
+                        // mid-fight must not trigger until the NEXT fight; a same-room flicker above
+                        // keeps this untouched.
+                        autoStartTriggeredThisCombat = false;
+                        autoStartPendingThisCombat = AutoStart.enabled();
                         Log.info("combat detected: the 计算 button solves it | " + origin.describe());
                     }
                 } else {
@@ -2179,6 +2194,8 @@ public final class Gameplay {
                     hintShown = false;
                     pending = null;
                     autopilot = false;
+                    autoStartPendingThisCombat = false;
+                    autoStartTriggeredThisCombat = false;
                     lastRisk = null;
                     lethalConfirmed = false;
                     overFrames = 0;
@@ -2209,6 +2226,7 @@ public final class Gameplay {
                 }
                 roomSeen = roomNow;
             }
+            Gameplay.maybeAutoStartCombat(rawActive);
             if (inCombat && plan == null && !hintShown) {
                 hintShown = true;
             }
@@ -2327,6 +2345,41 @@ public final class Gameplay {
         Gameplay.step = 0;
         Gameplay.stepTarget = 0;
         return true;
+    }
+
+    /**
+     * 2.0.27: fire the existing 自动出牌 flow once for a new combat when the long-lived
+     * {@link AutoStart} preference is on.
+     *
+     * <p>Deliberately calls {@link #startQuickSolve(boolean)} rather than the toggle API: that
+     * entry already owns the busy/intent queue (`solveQueued` / `intentWait`) and the
+     * `autoplayArmed -> beginAutoplay` path. `autoStartTriggeredThisCombat` is set before the call
+     * and is never cleared by a manual stop, so a player who stops cannot be restarted by the next
+     * frame; only a genuinely new combat resets it.
+     */
+    private static void maybeAutoStartCombat(boolean rawActive) {
+        if (!autoStartPendingThisCombat || autoStartTriggeredThisCombat) {
+            return;
+        }
+        if (!AutoStart.enabled()) {
+            autoStartPendingThisCombat = false;
+            return;
+        }
+        if (!rawActive || !Gameplay.inFight() || !Gameplay.engineSettled()) {
+            return;
+        }
+        if (autopilot || autoplayArmed || quick != null || deep != null
+                || pending != null || solveQueued) {
+            autoStartTriggeredThisCombat = true;
+            autoStartPendingThisCombat = false;
+            Log.info("auto-start: skipped because a search or autoplay task is already active");
+            return;
+        }
+        autoStartTriggeredThisCombat = true;
+        autoStartPendingThisCombat = false;
+        autoplayReason = "开战自动启动";
+        Log.info("auto-start: starting the existing autoplay flow for a new combat");
+        Gameplay.startQuickSolve(true);
     }
 
     private static void maybeAutopilot(boolean fightActive) {
@@ -2677,6 +2730,8 @@ public final class Gameplay {
         autopilot = false;
         autoplayArmed = false;
         solveQueued = false;
+        autoStartPendingThisCombat = false;
+        autoStartTriggeredThisCombat = false;
         intentWaitSince = 0L;
         intentWaitExpired = false;
         staleReplans = 0;
@@ -2729,6 +2784,8 @@ public final class Gameplay {
         worldPlayer = p;
         worldNode = n;
         worldMode = m;
+        autoStartPendingThisCombat = false;
+        autoStartTriggeredThisCombat = false;
         if (!had) {
             return;
         }
@@ -2749,6 +2806,8 @@ public final class Gameplay {
         autopilot = false;
         autoplayArmed = false;
         solveQueued = false;
+        autoStartPendingThisCombat = false;
+        autoStartTriggeredThisCombat = false;
         intentWaitSince = 0L;
         intentWaitExpired = false;
         autopilotFailures = 0;
@@ -6952,6 +7011,26 @@ public final class Gameplay {
      */
     public static boolean inCombatForTest() {
         return inCombat;
+    }
+
+    /** Gate hooks for the 2.0.27 auto-start state machine. */
+    public static boolean autoStartTriggeredThisCombatForTest() {
+        return autoStartTriggeredThisCombat;
+    }
+
+    public static boolean autoStartPendingThisCombatForTest() {
+        return autoStartPendingThisCombat;
+    }
+
+    /** Gate hook: forget the current room/latch so a synthetic test can simulate a new combat. */
+    public static void resetCombatTrackingForTest() {
+        inCombat = false;
+        roomSeen = null;
+        idleFrames = 0;
+        idleSinceMs = 0L;
+        overFrames = 0;
+        autoStartPendingThisCombat = false;
+        autoStartTriggeredThisCombat = false;
     }
 
     /** Harness hook for the settle predicate (P2-2f): limbo must count as "not settled". */

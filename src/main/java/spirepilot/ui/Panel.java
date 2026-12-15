@@ -47,6 +47,10 @@ public final class Panel {
 
     /** True while the pointer is over the header's 导出报告 button (1.0.0 feedback request). */
     private static volatile boolean reportHover;
+    /** True while the pointer is over the header's settings gear button. */
+    private static volatile boolean gearHover;
+    /** Lightweight modal opened by the header gear: only the 开战自动启动 switch lives here. */
+    private static volatile boolean settingsOpen;
     private static volatile boolean collapsed = PanelState.collapsed();
     /**
      * The plan-text gate {@link #render} is given, so that "is there a plan to draw" stays a
@@ -209,6 +213,17 @@ public final class Panel {
         return hover;
     }
 
+    /** True while the settings modal is open. Used by the modal gate and hit-test tests. */
+    public static boolean settingsOpen() {
+        return settingsOpen;
+    }
+
+    /** Test seam: close the settings modal without touching the persisted value. */
+    public static void closeSettingsForTest() {
+        settingsOpen = false;
+        gearHover = false;
+    }
+
     /** Per-frame input: hover state, clicks, and the plan-row clicks the text list owns. */
     public static void update() {
         try {
@@ -218,6 +233,8 @@ public final class Panel {
             if (!spirepilot.ui.Hud.isDemo() && !spirepilot.ui.PhaseGate.fighting()) {
                 hover = -1;
                 reportHover = false;
+                gearHover = false;
+                settingsOpen = false;
                 outsideTick();
                 return;
             }
@@ -227,13 +244,49 @@ public final class Panel {
             // P2-10: while the overlay is hidden only the "show me again" tab is clickable, so the
             // panel can never become a one-way door that only a hotkey can reopen.
             boolean shown = spirepilot.ui.Hud.visible();
-            // The report button lives in the header band, above the grid: hit-test it first so a
-            // click there can never also be read as a grid button.
+            if (!shown || collapsed) {
+                settingsOpen = false;
+            }
+            if (settingsOpen) {
+                // Modal: swallow every click. Outside clicks close it; inside clicks only reach the
+                // close/toggle controls and never fall through to the panel underneath.
+                hover = -1;
+                reportHover = false;
+                gearHover = false;
+                if (InputHelper.justClickedLeft) {
+                    InputHelper.justClickedLeft = false;
+                    if (PanelLayout.hitTestSettingsClose(mx, my, Settings.WIDTH, Settings.HEIGHT,
+                            scale)) {
+                        settingsOpen = false;
+                        return;
+                    }
+                    if (PanelLayout.hitTestSettingsToggle(mx, my, Settings.WIDTH, Settings.HEIGHT,
+                            scale)) {
+                        AutoStart.toggle();
+                        return;
+                    }
+                    if (!PanelLayout.insideSettings(mx, my, Settings.WIDTH, Settings.HEIGHT,
+                            scale)) {
+                        settingsOpen = false;
+                    }
+                    return;
+                }
+                return;
+            }
+            // The gear and report buttons live in the header band, above the grid: hit-test them
+            // first so a click there can never also be read as a grid button.
+            gearHover = shown && PanelLayout.hitTestGear(mx, my, Settings.WIDTH, Settings.HEIGHT,
+                    scale, collapsed);
             reportHover = shown && PanelLayout.hitTestReport(mx, my, Settings.WIDTH, Settings.HEIGHT,
                     scale, collapsed);
             hover = shown
                     ? PanelLayout.hitTest(mx, my, Settings.WIDTH, Settings.HEIGHT, scale, collapsed)
                     : PanelLayout.hitTestHidden(mx, my, Settings.WIDTH, Settings.HEIGHT, scale);
+            if (InputHelper.justClickedLeft && gearHover) {
+                InputHelper.justClickedLeft = false;
+                settingsOpen = true;
+                return;
+            }
             if (InputHelper.justClickedLeft && reportHover) {
                 InputHelper.justClickedLeft = false;
                 spirepilot.diag.BugReport.export();
@@ -486,6 +539,9 @@ public final class Panel {
                     drawBody(sb, font, scale, x, top, s);
                 }
                 drawPlanText(sb, font, planLines, scale, s);
+                if (settingsOpen && !collapsed) {
+                    drawSettingsModal(sb, font, scale);
+                }
             } finally {
                 font.setColor(oldFont);
                 sb.setColor(oldBatch);
@@ -1009,7 +1065,112 @@ public final class Panel {
         text(sb, font, stateWord(s), dotX + 9.0f * scale,
                 alignTo(baseline, MICRO_SCALE, TITLE_SCALE, scale), MICRO_SCALE,
                 tone[0], tone[1], tone[2], 0.95f);
+        drawGearIcon(sb, PanelLayout.gearRect(Settings.WIDTH, Settings.HEIGHT, scale), scale);
         drawReportIcon(sb, font, rr, scale);
+    }
+
+    /** Header gear: drawn from rectangles like the report icon, so it needs no asset. */
+    private static void drawGearIcon(SpriteBatch sb, float[] r, float scale) {
+        boolean active = settingsOpen || gearHover;
+        float bgR;
+        float bgG;
+        float bgB;
+        if (active) {
+            fill(sb, r[0], r[1], r[2], r[3], 0.243f, 0.431f, 0.667f, 0.80f);
+            stroke(sb, r[0], r[1], r[2], r[3], 0.75f, 0.88f, 1.0f, 1.0f);
+            bgR = 0.243f;
+            bgG = 0.431f;
+            bgB = 0.667f;
+        } else {
+            fill(sb, r[0], r[1], r[2], r[3], 0.149f, 0.212f, 0.290f, 0.72f);
+            stroke(sb, r[0], r[1], r[2], r[3], 0.431f, 0.588f, 0.769f, 0.42f);
+            bgR = 0.149f;
+            bgG = 0.212f;
+            bgB = 0.290f;
+        }
+        float cx = r[0] + r[2] * 0.5f;
+        float cy = r[1] + r[3] * 0.5f;
+        float u = scale;
+        float col = active ? 1.0f : 0.72f;
+        // Four cardinal teeth, a square body and a dark hole read as a gear at 22 px.
+        fill(sb, cx - 1.5f * u, cy + 5.0f * u, 3.0f * u, 2.0f * u, col, col, col, 0.95f);
+        fill(sb, cx - 1.5f * u, cy - 7.0f * u, 3.0f * u, 2.0f * u, col, col, col, 0.95f);
+        fill(sb, cx + 5.0f * u, cy - 1.5f * u, 2.0f * u, 3.0f * u, col, col, col, 0.95f);
+        fill(sb, cx - 7.0f * u, cy - 1.5f * u, 2.0f * u, 3.0f * u, col, col, col, 0.95f);
+        fill(sb, cx - 5.0f * u, cy - 5.0f * u, 10.0f * u, 10.0f * u, col, col, col, 0.95f);
+        fill(sb, cx - 2.0f * u, cy - 2.0f * u, 4.0f * u, 4.0f * u, bgR, bgG, bgB, 1.0f);
+    }
+
+    /** Lightweight settings modal: one switch, explicit 开/关 text, outside click closes. */
+    private static void drawSettingsModal(SpriteBatch sb, BitmapFont font, float scale) {
+        float sw = Settings.WIDTH;
+        float sh = Settings.HEIGHT;
+        float[] r = PanelLayout.settingsRect(sw, sh, scale);
+        float[] close = PanelLayout.settingsCloseRect(sw, sh, scale);
+        float[] toggle = PanelLayout.settingsToggleRect(sw, sh, scale);
+        // Soft scrim makes the modal state obvious without hiding the panel's context completely.
+        fill(sb, 0.0f, 0.0f, sw, sh, 0.020f, 0.031f, 0.047f, 0.38f);
+        fill(sb, r[0], r[1], r[2], r[3], 0.067f, 0.094f, 0.137f, 0.98f);
+        stroke(sb, r[0], r[1], r[2], r[3], 0.376f, 0.573f, 0.800f, 0.78f);
+        float left = r[0] + 12.0f * scale;
+        float titleBaseline = lineTop(r[1] + 78.0f * scale, 26.0f * scale,
+                FIXED_TEXT_SCALE, scale);
+        text(sb, font, "设置", left, titleBaseline, FIXED_TEXT_SCALE,
+                0.918f, 0.949f, 0.988f, 1.0f);
+
+        boolean closeHover = mouseInside(close[0], close[1], close[2], close[3]);
+        if (closeHover) {
+            fill(sb, close[0], close[1], close[2], close[3], 0.243f, 0.431f, 0.667f, 0.80f);
+            stroke(sb, close[0], close[1], close[2], close[3], 0.75f, 0.88f, 1.0f, 1.0f);
+        } else {
+            fill(sb, close[0], close[1], close[2], close[3], 0.149f, 0.212f, 0.290f, 0.72f);
+            stroke(sb, close[0], close[1], close[2], close[3], 0.431f, 0.588f, 0.769f, 0.48f);
+        }
+        float xw = textWidth(font, "X", AUX_SCALE);
+        text(sb, font, "X", close[0] + (close[2] - xw) * 0.5f,
+                lineTop(close[1], close[3], AUX_SCALE, scale), AUX_SCALE,
+                closeHover ? 1.0f : 0.82f, closeHover ? 1.0f : 0.86f,
+                closeHover ? 1.0f : 0.92f, 1.0f);
+
+        float rowBaseline = lineTop(r[1] + 40.0f * scale, 28.0f * scale,
+                FIXED_TEXT_SCALE, scale);
+        float maxLabelW = toggle[0] - left - 8.0f * scale;
+        textFit(sb, font, "开战自动启动", left, rowBaseline, FIXED_TEXT_SCALE,
+                maxLabelW, 0.918f, 0.949f, 0.988f, 1.0f);
+
+        boolean on = AutoStart.enabled();
+        boolean toggleHover = mouseInside(toggle[0], toggle[1], toggle[2], toggle[3]);
+        if (on) {
+            fill(sb, toggle[0], toggle[1], toggle[2], toggle[3],
+                    toggleHover ? 0.243f : 0.161f, toggleHover ? 0.431f : 0.361f,
+                    toggleHover ? 0.667f : 0.643f, 0.88f);
+            stroke(sb, toggle[0], toggle[1], toggle[2], toggle[3],
+                    0.75f, 0.88f, 1.0f, toggleHover ? 1.0f : 0.68f);
+        } else {
+            fill(sb, toggle[0], toggle[1], toggle[2], toggle[3],
+                    toggleHover ? 0.243f : 0.149f, toggleHover ? 0.361f : 0.212f,
+                    toggleHover ? 0.549f : 0.290f, 0.82f);
+            stroke(sb, toggle[0], toggle[1], toggle[2], toggle[3],
+                    0.75f, 0.88f, 1.0f, toggleHover ? 1.0f : 0.42f);
+        }
+        float knobW = 22.0f * scale;
+        float knobH = toggle[3] - 6.0f * scale;
+        float knobX = on ? toggle[0] + toggle[2] - 3.0f * scale - knobW
+                : toggle[0] + 3.0f * scale;
+        float knobY = toggle[1] + 3.0f * scale;
+        fill(sb, knobX, knobY, knobW, knobH, 0.95f, 0.97f, 1.0f, 0.96f);
+        String state = on ? "开" : "关";
+        float stateW = textWidth(font, state, AUX_SCALE);
+        float stateX = on ? toggle[0] + 8.0f * scale
+                : toggle[2] + toggle[0] - 8.0f * scale - stateW;
+        float stateY = lineTop(toggle[1] + 1.0f * scale, toggle[3] - 2.0f * scale,
+                AUX_SCALE, scale);
+        text(sb, font, state, stateX, stateY, AUX_SCALE, 1.0f, 1.0f, 1.0f, 1.0f);
+
+        float descBaseline = lineTop(r[1] + 12.0f * scale, 22.0f * scale, AUX_SCALE, scale);
+        float maxDescW = r[2] - 24.0f * scale;
+        textFit(sb, font, "进入新战斗后自动开始出牌。", left, descBaseline, AUX_SCALE,
+                maxDescW, 0.502f, 0.596f, 0.694f, 1.0f);
     }
 
     /**

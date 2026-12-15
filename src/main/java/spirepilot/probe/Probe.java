@@ -9,6 +9,7 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.evacipated.cardcrawl.modthespire.lib.SpireReturn;
 import com.megacrit.cardcrawl.actions.GameActionManager;
 import com.megacrit.cardcrawl.cards.AbstractCard;
+import com.megacrit.cardcrawl.helpers.input.InputHelper;
 import com.megacrit.cardcrawl.cards.DamageInfo;
 import com.megacrit.cardcrawl.cards.red.Strike_Red;
 import com.megacrit.cardcrawl.core.OverlayMenu;
@@ -11489,6 +11490,252 @@ public final class Probe {
                             "S402 core fallback still refuses a different upgrade state", "");
                 } catch (Throwable t) {
                     Probe.check(false, "S402 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S403 2.0.27: auto-start setting persists and the settings modal isolates clicks", new Runnable(){
+            @Override
+            public void run() {
+                boolean oldEnabled = spirepilot.ui.AutoStart.enabled();
+                boolean oldCollapsed = spirepilot.ui.Panel.collapsed();
+                boolean oldVisible = spirepilot.ui.Hud.visible();
+                int ox = InputHelper.mX;
+                int oy = InputHelper.mY;
+                boolean oc = InputHelper.justClickedLeft;
+                try {
+                    spirepilot.ui.AutoStart.pin(Boolean.FALSE);
+                    boolean offPinned = !spirepilot.ui.AutoStart.enabled();
+                    spirepilot.ui.AutoStart.pin(Boolean.TRUE);
+                    boolean onPinned = spirepilot.ui.AutoStart.enabled();
+                    spirepilot.ui.AutoStart.pin(null);
+                    boolean briefBefore = spirepilot.ui.CollapseBrief.brief();
+                    boolean growthBefore = spirepilot.search.GrowthBook.counting();
+                    spirepilot.ui.AutoStart.write(true);
+                    boolean storedOn = spirepilot.ui.AutoStart.enabled();
+                    spirepilot.ui.AutoStart.write(false);
+                    boolean storedOff = spirepilot.ui.AutoStart.enabled();
+                    Probe.check(offPinned && onPinned && storedOn && !storedOff
+                                    && "关".equals(spirepilot.ui.AutoStart.stateLabel())
+                                    && spirepilot.ui.CollapseBrief.brief() == briefBefore
+                                    && spirepilot.search.GrowthBook.counting() == growthBefore,
+                            "S403 auto-start setting defaults off and persists on/off",
+                            "offPinned=" + offPinned + " onPinned=" + onPinned
+                                    + " storedOn=" + storedOn + " storedOff=" + storedOff);
+
+                    float scale = com.megacrit.cardcrawl.core.Settings.scale;
+                    float sw = com.megacrit.cardcrawl.core.Settings.WIDTH;
+                    float sh = com.megacrit.cardcrawl.core.Settings.HEIGHT;
+                    float[] gear = spirepilot.ui.PanelLayout.gearRect(sw, sh, scale);
+                    float[] report = spirepilot.ui.PanelLayout.reportRect(sw, sh, scale);
+                    float headerTop = spirepilot.ui.PanelLayout.y0(sh, scale);
+                    float headerBottom = headerTop - spirepilot.ui.PanelLayout.headerHeight(scale);
+                    boolean overlap = gear[0] < report[0] + report[2]
+                            && report[0] < gear[0] + gear[2]
+                            && gear[1] < report[1] + report[3]
+                            && report[1] < gear[1] + gear[3];
+                    boolean inHeader = gear[1] >= headerBottom && gear[1] + gear[3] <= headerTop;
+                    boolean gearHit = spirepilot.ui.PanelLayout.hitTestGear(
+                            gear[0] + gear[2] * 0.5f, gear[1] + gear[3] * 0.5f,
+                            sw, sh, scale, false);
+                    boolean gearCollapsed = spirepilot.ui.PanelLayout.hitTestGear(
+                            gear[0] + gear[2] * 0.5f, gear[1] + gear[3] * 0.5f,
+                            sw, sh, scale, true);
+                    Probe.check(!overlap && inHeader && gearHit && !gearCollapsed,
+                            "S403 gear sits in the header without overlapping report and hides collapsed",
+                            "overlap=" + overlap + " inHeader=" + inHeader
+                                    + " hit=" + gearHit + " collapsedHit=" + gearCollapsed);
+
+                    float[] settings = spirepilot.ui.PanelLayout.settingsRect(sw, sh, scale);
+                    float[] close = spirepilot.ui.PanelLayout.settingsCloseRect(sw, sh, scale);
+                    float[] toggle = spirepilot.ui.PanelLayout.settingsToggleRect(sw, sh, scale);
+                    boolean inside = spirepilot.ui.PanelLayout.insideSettings(
+                            settings[0] + settings[2] * 0.5f,
+                            settings[1] + settings[3] * 0.5f, sw, sh, scale);
+                    boolean closeHit = spirepilot.ui.PanelLayout.hitTestSettingsClose(
+                            close[0] + close[2] * 0.5f, close[1] + close[3] * 0.5f,
+                            sw, sh, scale);
+                    boolean toggleHit = spirepilot.ui.PanelLayout.hitTestSettingsToggle(
+                            toggle[0] + toggle[2] * 0.5f, toggle[1] + toggle[3] * 0.5f,
+                            sw, sh, scale);
+                    boolean outside = !spirepilot.ui.PanelLayout.insideSettings(1.0f, 1.0f,
+                            sw, sh, scale);
+                    Probe.check(inside && closeHit && toggleHit && outside,
+                            "S403 settings popup, close and switch have distinct hit tests", "");
+
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9403L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Defend_R", "Bash"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    spirepilot.drive.Driver.drain(4000, 800L);
+                    spirepilot.Gameplay.reset();
+                    if (!spirepilot.ui.Hud.visible()) {
+                        spirepilot.ui.Hud.toggle();
+                    }
+                    spirepilot.ui.Panel.setCollapsed(false);
+                    spirepilot.ui.Panel.closeSettingsForTest();
+                    scale = com.megacrit.cardcrawl.core.Settings.scale;
+                    sw = com.megacrit.cardcrawl.core.Settings.WIDTH;
+                    sh = com.megacrit.cardcrawl.core.Settings.HEIGHT;
+                    gear = spirepilot.ui.PanelLayout.gearRect(sw, sh, scale);
+                    close = spirepilot.ui.PanelLayout.settingsCloseRect(sw, sh, scale);
+                    toggle = spirepilot.ui.PanelLayout.settingsToggleRect(sw, sh, scale);
+
+                    InputHelper.mX = (int) (gear[0] + gear[2] * 0.5f);
+                    InputHelper.mY = (int) (gear[1] + gear[3] * 0.5f);
+                    InputHelper.justClickedLeft = true;
+                    spirepilot.ui.Panel.update();
+                    Probe.check(spirepilot.ui.Panel.settingsOpen() && !InputHelper.justClickedLeft,
+                            "S403 clicking the gear opens the settings modal",
+                            "gear=" + gear[0] + "," + gear[1] + "," + gear[2] + "," + gear[3]
+                                    + " mouse=" + InputHelper.mX + "," + InputHelper.mY
+                                    + " shown=" + spirepilot.ui.Hud.visible()
+                                    + " open=" + spirepilot.ui.Panel.settingsOpen());
+                    SpriteBatch sb = new SpriteBatch();
+                    try {
+                        spirepilot.ui.Panel.render(sb, spirepilot.ui.Panel.planGate());
+                        Probe.check(true, "S403 the open settings modal draws without throwing", "");
+                    } catch (Throwable t) {
+                        Probe.check(false, "S403 the open settings modal draws without throwing",
+                                String.valueOf(t));
+                    } finally {
+                        try { sb.dispose(); } catch (Throwable ignored) {}
+                    }
+
+                    InputHelper.mX = (int) (toggle[0] + toggle[2] * 0.5f);
+                    InputHelper.mY = (int) (toggle[1] + toggle[3] * 0.5f);
+                    InputHelper.justClickedLeft = true;
+                    spirepilot.ui.Panel.update();
+                    Probe.check(spirepilot.ui.Panel.settingsOpen()
+                                    && spirepilot.ui.AutoStart.enabled(),
+                            "S403 clicking the switch flips the persisted setting", "");
+
+                    float[] autoRect = spirepilot.ui.PanelLayout.rect(
+                            spirepilot.ui.PanelLayout.indexOf("auto"), sw, sh, scale);
+                    InputHelper.mX = (int) (autoRect[0] + autoRect[2] * 0.5f);
+                    InputHelper.mY = (int) (autoRect[1] + autoRect[3] * 0.5f);
+                    InputHelper.justClickedLeft = true;
+                    spirepilot.ui.Panel.update();
+                    Probe.check(!spirepilot.ui.Panel.settingsOpen()
+                                    && !spirepilot.Gameplay.autopilot()
+                                    && !spirepilot.Gameplay.autoplayArmed()
+                                    && !spirepilot.Gameplay.quickSearching(),
+                            "S403 an outside click closes the modal and never activates the panel beneath",
+                            "open=" + spirepilot.ui.Panel.settingsOpen()
+                                    + " auto=" + spirepilot.Gameplay.autopilot());
+
+                    InputHelper.mX = (int) (gear[0] + gear[2] * 0.5f);
+                    InputHelper.mY = (int) (gear[1] + gear[3] * 0.5f);
+                    InputHelper.justClickedLeft = true;
+                    spirepilot.ui.Panel.update();
+                    InputHelper.mX = (int) (close[0] + close[2] * 0.5f);
+                    InputHelper.mY = (int) (close[1] + close[3] * 0.5f);
+                    InputHelper.justClickedLeft = true;
+                    spirepilot.ui.Panel.update();
+                    Probe.check(!spirepilot.ui.Panel.settingsOpen(),
+                            "S403 the close button dismisses the modal", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S403 ran without throwing", String.valueOf(t));
+                } finally {
+                    spirepilot.ui.Panel.closeSettingsForTest();
+                    spirepilot.ui.Panel.setCollapsed(oldCollapsed);
+                    if (spirepilot.ui.Hud.visible() != oldVisible) {
+                        spirepilot.ui.Hud.toggle();
+                    }
+                    spirepilot.ui.AutoStart.pin(null);
+                    spirepilot.ui.AutoStart.write(oldEnabled);
+                    InputHelper.mX = ox;
+                    InputHelper.mY = oy;
+                    InputHelper.justClickedLeft = oc;
+                    try { spirepilot.Gameplay.reset(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+
+        Probe.core("S404 2.0.27: auto-start fires once per new combat and a manual stop stays stopped", new Runnable(){
+            @Override
+            public void run() {
+                boolean oldEnabled = spirepilot.ui.AutoStart.enabled();
+                try {
+                    spirepilot.ui.AutoStart.pin(Boolean.FALSE);
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9404L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Bash"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    rollIntents();
+                    spirepilot.search.PlanCache.clear();
+                    spirepilot.Gameplay.setBudgetCapForTest(400L);
+                    spirepilot.Gameplay.reset();
+                    spirepilot.Gameplay.resetCombatTrackingForTest();
+                    spirepilot.Gameplay.tick();
+                    boolean offOk = !spirepilot.Gameplay.autoStartPendingThisCombatForTest()
+                            && !spirepilot.Gameplay.autoStartTriggeredThisCombatForTest()
+                            && !spirepilot.Gameplay.quickSearching()
+                            && !spirepilot.Gameplay.solveQueuedForTest();
+                    Probe.check(offOk, "S404 disabled auto-start leaves the fight manual", "");
+
+                    spirepilot.ui.AutoStart.pin(Boolean.TRUE);
+                    spirepilot.Gameplay.resetCombatTrackingForTest();
+                    com.megacrit.cardcrawl.cards.AbstractCard held =
+                            com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Strike_R").makeCopy();
+                    AbstractDungeon.player.limbo.addToTop(held);
+                    spirepilot.Gameplay.tick();
+                    boolean waited = spirepilot.Gameplay.autoStartPendingThisCombatForTest()
+                            && !spirepilot.Gameplay.autoStartTriggeredThisCombatForTest()
+                            && !spirepilot.Gameplay.quickSearching();
+                    Probe.check(waited, "S404 unsettled combat does not trigger early", "");
+                    AbstractDungeon.player.limbo.clear();
+
+                    long deadline = System.currentTimeMillis() + 5000L;
+                    while (!spirepilot.Gameplay.autoStartTriggeredThisCombatForTest()
+                            && System.currentTimeMillis() < deadline) {
+                        try { AbstractDungeon.actionManager.update(); } catch (Throwable ignored) {}
+                        spirepilot.Gameplay.tick();
+                    }
+                    boolean started = spirepilot.Gameplay.quickSearching()
+                            || spirepilot.Gameplay.solveQueuedForTest()
+                            || spirepilot.Gameplay.autoplayArmed();
+                    Probe.check(spirepilot.Gameplay.autoStartTriggeredThisCombatForTest()
+                                    && !spirepilot.Gameplay.autoStartPendingThisCombatForTest()
+                                    && started,
+                            "S404 a stable new combat arms the existing autoplay flow once",
+                            "triggered=" + spirepilot.Gameplay.autoStartTriggeredThisCombatForTest()
+                                    + " started=" + started);
+
+                    spirepilot.Gameplay.stopQuickSolve();
+                    spirepilot.Gameplay.stopAutopilotForTest();
+                    spirepilot.Gameplay.tick();
+                    Probe.check(spirepilot.Gameplay.autoStartTriggeredThisCombatForTest()
+                                    && !spirepilot.Gameplay.quickSearching()
+                                    && !spirepilot.Gameplay.solveQueuedForTest(),
+                            "S404 a manual stop is not restarted in the same combat", "");
+
+                    spirepilot.Gameplay.resetCombatTrackingForTest();
+                    spirepilot.Gameplay.tick();
+                    long deadline2 = System.currentTimeMillis() + 5000L;
+                    while (!spirepilot.Gameplay.autoStartTriggeredThisCombatForTest()
+                            && System.currentTimeMillis() < deadline2) {
+                        try { AbstractDungeon.actionManager.update(); } catch (Throwable ignored) {}
+                        spirepilot.Gameplay.tick();
+                    }
+                    Probe.check(spirepilot.Gameplay.autoStartTriggeredThisCombatForTest(),
+                            "S404 the next new combat triggers again", "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S404 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { spirepilot.Gameplay.stopQuickSolve(); } catch (Throwable ignored) {}
+                    try { spirepilot.Gameplay.stopAutopilotForTest(); } catch (Throwable ignored) {}
+                    spirepilot.Gameplay.setBudgetCapForTest(0L);
+                    spirepilot.ui.AutoStart.pin(null);
+                    spirepilot.ui.AutoStart.write(oldEnabled);
+                    try { spirepilot.Gameplay.reset(); } catch (Throwable ignored) {}
+                    try { spirepilot.Gameplay.resetCombatTrackingForTest(); } catch (Throwable ignored) {}
                 }
             }
         });
