@@ -11247,6 +11247,71 @@ public final class Probe {
             }
         });
 
+        Probe.core("S396 2.0.24: an up-to-one hand picker keeps one-card options", new Runnable(){
+            @Override
+            public void run() {
+                // Player report 2026-12-15 (2.0.23): Retain Cards opens an "up to 1" hand picker at
+                // end of turn. selectionOptions treated want<=1 as any-number, so a 6-card hand
+                // produced 36 subset branches and every end-turn search step took ~0.4s on the
+                // slow device, exhausting the 9s budget mid-turn and making autopilot re-solve in
+                // a loop. An up-to-1 picker must offer only keep-none plus each single card.
+                boolean opened = false;
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9396L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Defend_R", "Bash"};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    spirepilot.drive.Driver.drain(4000, 800L);
+                    AbstractDungeon.handCardSelectScreen.open("S396", 1, false, false);
+                    AbstractDungeon.handCardSelectScreen.upTo = true;
+                    opened = spirepilot.drive.Driver.selectionKind()
+                            == spirepilot.drive.Driver.SelectionKind.HAND;
+                    int handSize = AbstractDungeon.player.hand.group.size();
+                    java.util.HashSet<String> distinctPrints = new java.util.HashSet<String>();
+                    for (AbstractCard hc : AbstractDungeon.player.hand.group) {
+                        if (hc != null) {
+                            distinctPrints.add(spirepilot.mirror.CardPrint.of(hc));
+                        }
+                    }
+                    java.util.List<java.util.List<AbstractCard>> upOne =
+                            spirepilot.drive.Driver.selectionOptions(36);
+                    int largest = 0;
+                    for (java.util.List<AbstractCard> o : upOne) {
+                        if (o != null) {
+                            largest = Math.max(largest, o.size());
+                        }
+                    }
+                    Probe.check(opened, "S396 the up-to-one hand picker is open", "");
+                    Probe.check(upOne.size() == distinctPrints.size() + 1 && largest <= 1,
+                            "S396 an up-to-one picker offers keep-none plus each single card",
+                            "hand=" + handSize + " distinct=" + distinctPrints.size()
+                                    + " options=" + upOne.size() + " largest=" + largest);
+
+                    AbstractDungeon.closeCurrentScreen();
+                    spirepilot.drive.Driver.clearSelectionRetry();
+                    AbstractDungeon.handCardSelectScreen.open("S396-any", 0, true, true);
+                    java.util.List<java.util.List<AbstractCard>> any =
+                            spirepilot.drive.Driver.selectionOptions(36);
+                    int anyLargest = 0;
+                    for (java.util.List<AbstractCard> o : any) {
+                        if (o != null) {
+                            anyLargest = Math.max(anyLargest, o.size());
+                        }
+                    }
+                    Probe.check(anyLargest > 1,
+                            "S396 an any-number picker still offers multi-card sets",
+                            "options=" + any.size() + " largest=" + anyLargest);
+                } catch (Throwable t) {
+                    Probe.check(false, "S396 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { AbstractDungeon.closeCurrentScreen(); } catch (Throwable ignored) {}
+                    try { spirepilot.drive.Driver.clearSelectionRetry(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+
         Probe.core("S395 2.0.23: sandbox exhaust cards follow live update() as harmony changes", new Runnable(){
             @Override
             public void run() {

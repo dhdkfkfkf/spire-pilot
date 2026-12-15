@@ -2148,6 +2148,8 @@ public final class Driver {
             return out;
         }
         int want = 1;
+        int rawWant = 1;
+        boolean any = false;
         boolean upTo = false;
         try {
             if (selectionKind() == SelectionKind.HAND) {
@@ -2156,8 +2158,13 @@ public final class Driver {
                 // B106: "retain up to 2" / "discard any number" carry their cap in upTo/anyNumber
                 // and can leave numCardsToSelect at 0. Reading the count alone made those screens
                 // look like a one-card decision, so the search never considered keeping zero cards.
-                upTo = h != null && (h.upTo || anyNumber(h));
-                want = Math.max(1, h == null ? 1 : h.numCardsToSelect);
+                // Keep the raw count so "up to 1" stays capped at one card; treating `want <= 1` as
+                // any-number made a six-card retain screen enumerate 36 subsets and every end turn
+                // in search cost half a second on a slow device.
+                any = h != null && anyNumber(h);
+                upTo = h != null && (h.upTo || any);
+                rawWant = h == null ? 1 : Math.max(0, h.numCardsToSelect);
+                want = Math.max(1, rawWant);
             } else if (selectionKind() == SelectionKind.GRID) {
                 want = Math.max(1, gridSelectCount());
             }
@@ -2183,7 +2190,8 @@ public final class Driver {
             // value, and let the search score them -- the cap below (Limits.handBranches) only decides
             // which sets are tried first, exactly like the exact-count case further down.
             int cap = Math.max(1, max);
-            int maxKeep = Math.min(want > 1 ? want : best.size(), best.size());
+            int maxKeep = any || rawWant <= 0 ? best.size()
+                    : Math.min(rawWant, best.size());
             addOption(out, new java.util.ArrayList<AbstractCard>());
             for (int k = 1; k <= maxKeep && out.size() < cap; k++) {
                 java.util.List<java.util.List<AbstractCard>> sets =
