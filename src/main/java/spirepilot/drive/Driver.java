@@ -756,7 +756,7 @@ public final class Driver {
         if (!r.settled && !r.awaitingSelection && !r.stalled) {
             r.timedOut = true;
         }
-        syncSandboxHandCards();
+        syncSandboxCardUpdates();
         r.combatOver = combatOver();
         return r;
     }
@@ -766,40 +766,58 @@ public final class Driver {
             new java.util.WeakHashMap<Class<?>, Boolean>();
 
     /**
-     * 2.0.21: the live game runs a card's {@code update()} every frame while it sits in hand, and
-     * mod cards use that hook to keep per-turn state current -- Fengyun's HE cards reduce their
-     * costForTurn there while harmony is active. The sandbox only pumps {@code GameActionManager},
-     * so a card DRAWN during a simulated step never ran update(): the search predicted
-     * {@code TianDaoWuJi} at full cost while the live hand had {@code TianDaoWuJi(2)}, and the
-     * autopilot stopped with "局面与计划不一致".
+     * 2.0.21/2.0.23: the live game runs a card's {@code update()} every frame for cards in hand,
+     * limbo and the exhaust pile ({@code AbstractPlayer.combatUpdate} updates limbo + exhaustPile;
+     * hand cards do the same somewhere in the render loop). Mod cards use that hook to keep
+     * per-turn state current -- Fengyun's HE cards apply/clear costForTurn and harmonyCostApplied
+     * there as harmony changes. The sandbox only pumps {@code GameActionManager}, so cards drawn
+     * during a simulated step never ran update(), and exhausted cards never followed later harmony
+     * changes: the search predicted TianDaoWuJi at full cost / stale exhaust flags while live had
+     * the updated state, and the autopilot stopped with "局面与计划不一致" or re-solved every turn.
      *
-     * <p>Derive that state at each sandbox step boundary by calling update() on hand cards whose
-     * class overrides it (base AbstractCard.update is pure presentation, so vanilla cards are
-     * skipped). Live is left alone: its render loop already does this.
+     * <p>Derive that state at each sandbox step boundary by calling update() on cards whose class
+     * overrides it (base AbstractCard.update is pure presentation, so vanilla cards are skipped),
+     * for the same groups the live frame updates: hand, limbo, exhaustPile and cardInUse. Live is
+     * left alone: its render loop already does this.
      */
-    private static void syncSandboxHandCards() {
+    private static void syncSandboxCardUpdates() {
         if (!spirepilot.mirror.World.anyInstalled()) {
             return;
         }
         try {
             AbstractPlayer p = AbstractDungeon.player;
-            if (p == null || p.hand == null || p.hand.group == null) {
+            if (p == null) {
                 return;
             }
-            for (int i = 0; i < p.hand.group.size(); i++) {
-                AbstractCard c = p.hand.group.get(i);
-                if (c == null || !updatesHandCard(c)) {
-                    continue;
-                }
-                try {
-                    c.update();
-                } catch (Throwable t) {
-                    Log.warnEvery("sandbox-hand-update-" + c.cardID, 60000L,
-                            "sandbox hand card update threw: " + c.cardID + " (" + t + ")");
-                }
+            updateGroup(p.hand);
+            updateGroup(p.limbo);
+            updateGroup(p.exhaustPile);
+            if (p.cardInUse != null) {
+                updateOne(p.cardInUse);
             }
         } catch (Throwable ignored) {
             // A sync pass must never break a simulation step.
+        }
+    }
+
+    private static void updateGroup(com.megacrit.cardcrawl.cards.CardGroup g) {
+        if (g == null || g.group == null) {
+            return;
+        }
+        for (int i = 0; i < g.group.size(); i++) {
+            updateOne(g.group.get(i));
+        }
+    }
+
+    private static void updateOne(AbstractCard c) {
+        if (c == null || !updatesHandCard(c)) {
+            return;
+        }
+        try {
+            c.update();
+        } catch (Throwable t) {
+            Log.warnEvery("sandbox-card-update-" + c.cardID, 60000L,
+                    "sandbox card update threw: " + c.cardID + " (" + t + ")");
         }
     }
 

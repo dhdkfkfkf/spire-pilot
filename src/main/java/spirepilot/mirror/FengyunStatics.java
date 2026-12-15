@@ -132,6 +132,9 @@ public final class FengyunStatics {
                     + ",hpLost=" + value(state, "hpLostThisTurn")
                     + ",zeroCost=" + value(state, "windCostsZero")
                     + ",harmony=" + harmony()
+                    + ",lastWind=" + value(state, "lastHarmonyWind")
+                    + ",lastCloud=" + value(state, "lastHarmonyCloud")
+                    + ",qiPending=" + value(state, "qiTriggerCheckQueued")
                     + ",pwstate=" + powerState(p);
         } catch (Throwable t) {
             return mod ? "unreadable" : "";

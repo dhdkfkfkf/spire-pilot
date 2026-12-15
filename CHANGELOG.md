@@ -12,6 +12,24 @@ Spire Pilot 的完整版本历史。**每个版本只做一件事**，写清改�
 
 ## 2.0 — 战斗外的副驾驶
 
+### 2.0.23 — 沙盒同步消耗堆卡牌 update()，修复全自动反复重算；适配风云 1.0.18
+
+- **现象**：玩家反馈全自动频繁重算，面板明明还有后续计划。日志中每次回合结束或合璧变化后
+  都出现 `POSITION` 偏离：`E=fengyun:WindCloudGathering~da51...` vs `~3e4f...`，随后计划作废、
+  全自动重新求解。
+- **根因**：实机每帧 `AbstractPlayer.combatUpdate()` 会调用 `limbo` 与 `exhaustPile` 中卡牌的
+  `update()`，手牌也会更新；2.0.21 的沙盒只同步了手牌。风云牌进消耗堆后，`harmonyCostApplied`
+  在实机随合璧状态每帧变化，沙盒却不再更新（回合开始被清后也不会再置位），两边状态持续分叉。
+- **改法**：沙盒每步边界同步 `update()` 的分组扩展为 `hand`、`limbo`、`exhaustPile`、`cardInUse`，
+  与实机的帧更新范围一致。
+- **风云 1.0.18**：合璧格挡/回复改为双气变化后按最终等级结算一次；`fy=` Digest 新增
+  `lastWind=`、`lastCloud=`、`qiPending=`，用于识别已改气但检查动作尚未执行的状态。检查动作
+  随 `actionManager.actions` 一起克隆，S391 验证 fork 内能正常结算且不污染实机 pending 队列。
+- **门禁**：新增 S395 验证消耗堆卡牌跟随合璧减费标记；S391 覆盖风云 1.0.18 的 5/4→5/3、
+  5/4→5/2、5/3→5/4、双气不变、`spendBoth`/同时加双气合并、战斗开始初始化、龙元回合开始等
+  触发场景；回归 `S395/S394/S393/S392/S391/S254/S337/S384/S388/S390/S129` 78/0；`modchar`
+  Replay+Downfall+stslib 10 个 Mod 角色全部通过。
+
 ### 2.0.22 — 兼容 Replay the Spire 与 Downfall（崩坠），Digest 并入 Mod 战斗状态
 
 - **重放失败修复（Replay the Spire 变色异蛇）**：`ColorShiftPower.atEndOfTurn` 用

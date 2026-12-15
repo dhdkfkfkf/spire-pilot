@@ -10754,13 +10754,11 @@ public final class Probe {
             }
         });
 
-        Probe.core("S391 2.0.20: Fengyun harmony level, HE cost, block/heal, dual power", new Runnable(){
+        Probe.core("S391 2.0.20/2.0.23: Fengyun harmony qi-change settlement, HE cost and digest", new Runnable(){
             @Override
             public void run() {
-                // Fengyun 1.0.16: harmony is min(wind,cloud)>=3 (DragonEssence: 1) and |diff|<=2;
-                // levels 3/2/1. HE cards cost -1. CardUsePatch records the pre-play level and, after
-                // the card's queued actions settle, only a level CHANGE grants block+heal of the NEW
-                // level. Dual-element powers count every card when harmony is active.
+                // Fengyun 1.0.18: harmony block/heal fires when wind/cloud changes, settled once
+                // after the whole qi-changing action chain empties, and only for the final level.
                 try {
                     if (!classPresent("com.fengyun.sts.util.FengyunState")) {
                         Log.info("  S391 skipped: FengyunState not loaded");
@@ -10769,8 +10767,8 @@ public final class Probe {
                     Gameplay.reset();
                     Synthetic.Spec spec = new Synthetic.Spec();
                     spec.seed = 39101L;
-                    spec.maxHealth = 80;
-                    spec.startHealth = 70;
+                    spec.maxHealth = 200;
+                    spec.startHealth = 100;
                     spec.deck = new String[]{"fengyun:TearingCloudSun",
                             "fengyun:ConvergenceBreakSky", "Strike_R", "Strike_R", "Defend_R"};
                     spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.beyond.GiantHead"};
@@ -10791,8 +10789,19 @@ public final class Probe {
                     java.lang.reflect.Method setWind = fs.getMethod("setWind", int.class);
                     java.lang.reflect.Method setCloud = fs.getMethod("setCloud", int.class);
                     java.lang.reflect.Method levelMethod = fs.getMethod("harmonyLevel");
+                    java.lang.reflect.Method spendCloud = fs.getMethod("spendCloud",
+                            AbstractCard.class, int.class);
+                    java.lang.reflect.Method spendBoth = fs.getMethod("spendBoth",
+                            AbstractCard.class, int.class, int.class);
+                    java.lang.reflect.Method addWind = fs.getMethod("addWind", int.class);
+                    java.lang.reflect.Method addCloud = fs.getMethod("addCloud", int.class);
+                    java.lang.reflect.Method refreshHarmony = fs.getMethod("refreshHarmony");
+                    java.lang.reflect.Method beginCombat = fs.getMethod("beginCombat",
+                            int.class, int.class);
+
                     setWind.invoke(null, 5);
                     setCloud.invoke(null, 4);
+                    spirepilot.drive.Driver.drain(200, 400L);
                     int l2 = ((Number) levelMethod.invoke(null)).intValue();
                     com.megacrit.cardcrawl.powers.AbstractPower hp2 =
                             p.getPower("fengyun:FengyunHarmony");
@@ -10800,13 +10809,13 @@ public final class Probe {
                     Probe.check(hp2 != null && hp2.amount == 2,
                             "S391 the harmony buff amount is the level", String.valueOf(hp2));
                     String d2 = spirepilot.mirror.FengyunStatics.digest();
-                    Probe.check(d2.contains("harmony=2") && d2.contains("pwstate=")
+                    Probe.check(d2.contains("harmony=2") && d2.contains("lastWind=5")
+                                    && d2.contains("lastCloud=4") && d2.contains("qiPending=false")
                                     && !d2.contains("harmonyLevelBeforeCard"),
-                            "S391 digest carries harmony level and power state, not the transient",
+                            "S391 digest carries harmony, last qi and pending-check state",
                             d2);
 
                     AbstractCard he = null;
-                    AbstractCard tc = null;
                     AbstractCard strike = null;
                     for (AbstractCard c : p.hand.group) {
                         if (c == null) {
@@ -10814,15 +10823,14 @@ public final class Probe {
                         }
                         if ("fengyun:ConvergenceBreakSky".equals(c.cardID)) {
                             he = c;
-                        } else if ("fengyun:TearingCloudSun".equals(c.cardID)) {
-                            tc = c;
                         } else if ("Strike_R".equals(c.cardID)) {
                             strike = c;
                         }
                     }
-                    Probe.check(he != null && tc != null && strike != null,
-                            "S391 the three fixture cards are in hand", "hand=" + p.hand.group.size());
-                    if (he == null || tc == null || strike == null) {
+                    Probe.check(he != null && strike != null,
+                            "S391 the fixture cards are in hand",
+                            "hand=" + p.hand.group.size());
+                    if (he == null || strike == null) {
                         return;
                     }
                     he.update();
@@ -10830,25 +10838,133 @@ public final class Probe {
                             "S391 an HE card costs 1 less while harmony is active",
                             "cost=" + he.cost + " costForTurn=" + he.costForTurn);
 
-                    com.megacrit.cardcrawl.monsters.AbstractMonster m =
-                            AbstractDungeon.getMonsters().monsters.get(0);
+                    // 5/4 spend 1 cloud -> 5/3: level 1 -> +1 block +1 hp
                     int block0 = p.currentBlock;
                     int hp0 = p.currentHealth;
-                    spirepilot.drive.Driver.play(tc, m, 3);
-                    spirepilot.drive.Driver.settleForReplay(16);
+                    spendCloud.invoke(null, null, 1);
+                    spirepilot.drive.Driver.drain(200, 400L);
                     int l1 = ((Number) levelMethod.invoke(null)).intValue();
-                    Probe.check(l1 == 1, "S391 5/3 is harmony level 1 after one cloud is spent",
+                    Probe.check(l1 == 1, "S391 5/4 spending one cloud leaves harmony level 1",
                             "level=" + l1 + " wind/cloud=" + fs.getMethod("wind").invoke(null)
                                     + "/" + fs.getMethod("cloud").invoke(null));
                     Probe.check(p.currentBlock == block0 + 1,
-                            "S391 the 2->1 harmony change grants 1 block", "block=" + p.currentBlock);
-                    Probe.check(p.currentHealth == Math.min(p.maxHealth, hp0 + 1),
-                            "S391 the 2->1 harmony change heals 1", "hp=" + p.currentHealth);
+                            "S391 the qi change grants 1 block", "block=" + p.currentBlock);
+                    Probe.check(p.currentHealth == hp0 + 1,
+                            "S391 the qi change heals 1", "hp=" + p.currentHealth);
+
+                    // 5/4 with no qi change -> no trigger
+                    setWind.invoke(null, 5);
+                    setCloud.invoke(null, 4);
+                    spirepilot.drive.Driver.drain(200, 400L);
+                    block0 = p.currentBlock;
+                    hp0 = p.currentHealth;
+                    refreshHarmony.invoke(null);
+                    spirepilot.drive.Driver.drain(200, 400L);
+                    Probe.check(p.currentBlock == block0 && p.currentHealth == hp0,
+                            "S391 refreshing harmony with unchanged qi does not trigger",
+                            "block=" + p.currentBlock + " hp=" + p.currentHealth);
+
+                    // 5/4 spend 2 cloud -> 5/2: no harmony -> no trigger
+                    setWind.invoke(null, 5);
+                    setCloud.invoke(null, 4);
+                    spirepilot.drive.Driver.drain(200, 400L);
+                    block0 = p.currentBlock;
+                    hp0 = p.currentHealth;
+                    spendCloud.invoke(null, null, 2);
+                    spirepilot.drive.Driver.drain(200, 400L);
+                    int l0 = ((Number) levelMethod.invoke(null)).intValue();
+                    Probe.check(l0 == 0 && p.currentBlock == block0 && p.currentHealth == hp0,
+                            "S391 spending two cloud to 5/2 triggers nothing", "level=" + l0
+                                    + " block=" + p.currentBlock + " hp=" + p.currentHealth);
+
+                    // 5/3 gain 1 cloud -> 5/4: level 2 -> +2 block +2 hp
+                    setWind.invoke(null, 5);
+                    setCloud.invoke(null, 3);
+                    spirepilot.drive.Driver.drain(200, 400L);
+                    block0 = p.currentBlock;
+                    hp0 = p.currentHealth;
+                    addCloud.invoke(null, 1);
+                    spirepilot.drive.Driver.drain(400, 800L);
+                    int lAdd = ((Number) levelMethod.invoke(null)).intValue();
+                    Probe.check(lAdd == 2 && p.currentBlock == block0 + 2 && p.currentHealth == hp0 + 2,
+                            "S391 5/3 gaining one cloud settles level 2 for +2/+2", "level=" + lAdd
+                                    + " block=" + p.currentBlock + " hp=" + p.currentHealth);
+
+                    // spendBoth in one action chain triggers once at the final 4/3 level 2
+                    setWind.invoke(null, 5);
+                    setCloud.invoke(null, 4);
+                    spirepilot.drive.Driver.drain(200, 400L);
+                    block0 = p.currentBlock;
+                    hp0 = p.currentHealth;
+                    spendBoth.invoke(null, null, 1, 1);
+                    spirepilot.drive.Driver.drain(200, 400L);
+                    Probe.check(p.currentBlock == block0 + 2 && p.currentHealth == hp0 + 2,
+                            "S391 spendBoth merges into one settlement", "block=" + p.currentBlock
+                                    + " hp=" + p.currentHealth);
+
+                    // addWind + addCloud in one chain settles once at the final 6/6 level 3
+                    setWind.invoke(null, 5);
+                    setCloud.invoke(null, 5);
+                    spirepilot.drive.Driver.drain(200, 400L);
+                    block0 = p.currentBlock;
+                    hp0 = p.currentHealth;
+                    addWind.invoke(null, 1);
+                    addCloud.invoke(null, 1);
+                    spirepilot.drive.Driver.drain(400, 800L);
+                    int lBoth = ((Number) levelMethod.invoke(null)).intValue();
+                    Probe.check(lBoth == 3 && p.currentBlock == block0 + 3 && p.currentHealth == hp0 + 3,
+                            "S391 adding both qi settles once at the final level 3", "level=" + lBoth
+                                    + " block=" + p.currentBlock + " hp=" + p.currentHealth);
+
+                    // combat-start 5/5 initialisation does not trigger
+                    block0 = p.currentBlock;
+                    hp0 = p.currentHealth;
+                    beginCombat.invoke(null, 5, 5);
+                    spirepilot.drive.Driver.drain(400, 800L);
+                    Probe.check(p.currentBlock == block0 && p.currentHealth == hp0,
+                            "S391 combat-start qi initialisation does not trigger",
+                            "block=" + p.currentBlock + " hp=" + p.currentHealth);
+
+                    // A pending qi check action is part of the cloned world: the fork settles it,
+                    // live stays untouched until its own queue drains.
+                    setWind.invoke(null, 5);
+                    setCloud.invoke(null, 4);
+                    spirepilot.drive.Driver.drain(200, 400L);
+                    block0 = p.currentBlock;
+                    hp0 = p.currentHealth;
+                    spendCloud.invoke(null, null, 1);
+                    String pendingDigest = spirepilot.mirror.FengyunStatics.digest();
+                    Probe.check(pendingDigest.contains("qiPending=true")
+                                    && p.currentBlock == block0 && p.currentHealth == hp0,
+                            "S391 a qi check is pending before the action queue drains",
+                            pendingDigest);
+                    World fork = World.captureLive();
+                    try {
+                        fork.install();
+                        com.megacrit.cardcrawl.characters.AbstractPlayer fp = AbstractDungeon.player;
+                        spirepilot.drive.Driver.drain(200, 400L);
+                        Probe.check(fp.currentBlock == block0 + 1 && fp.currentHealth == hp0 + 1
+                                        && spirepilot.mirror.FengyunStatics.digest()
+                                                .contains("qiPending=false"),
+                                "S391 the fork carries and settles the pending qi check",
+                                "block=" + fp.currentBlock + " hp=" + fp.currentHealth
+                                        + " digest=" + spirepilot.mirror.FengyunStatics.digest());
+                    } finally {
+                        try { fork.uninstall(); } catch (Throwable ignored) {}
+                    }
+                    Probe.check(p.currentBlock == block0 && p.currentHealth == hp0
+                                    && spirepilot.mirror.FengyunStatics.digest()
+                                            .contains("qiPending=true"),
+                            "S391 settling the fork leaves live's pending qi check untouched",
+                            "block=" + p.currentBlock + " hp=" + p.currentHealth);
+                    spirepilot.drive.Driver.drain(200, 400L);
 
                     Class<?> we = Class.forName("com.fengyun.sts.powers.WindEchoPower");
                     p.addPower((com.megacrit.cardcrawl.powers.AbstractPower) we
                             .getConstructor(com.megacrit.cardcrawl.core.AbstractCreature.class, int.class)
                             .newInstance(p, 1));
+                    com.megacrit.cardcrawl.monsters.AbstractMonster m =
+                            AbstractDungeon.getMonsters().monsters.get(0);
                     spirepilot.drive.Driver.play(strike, m, 3);
                     spirepilot.drive.Driver.settleForReplay(16);
                     com.megacrit.cardcrawl.powers.AbstractPower echo = p.getPower("fengyun:WindEcho");
@@ -10868,6 +10984,7 @@ public final class Probe {
                     }
                     setWind.invoke(null, 1);
                     setCloud.invoke(null, 1);
+                    spirepilot.drive.Driver.drain(200, 400L);
                     int l3 = ((Number) levelMethod.invoke(null)).intValue();
                     com.megacrit.cardcrawl.powers.AbstractPower hp3 =
                             p.getPower("fengyun:FengyunHarmony");
@@ -10878,6 +10995,15 @@ public final class Probe {
                     Probe.check(spirepilot.mirror.FengyunStatics.digest().contains("harmony=3"),
                             "S391 the digest sees the DragonEssence harmony level",
                             spirepilot.mirror.FengyunStatics.digest());
+                    block0 = p.currentBlock;
+                    hp0 = p.currentHealth;
+                    if (de != null) {
+                        de.atTurnStart();
+                    }
+                    spirepilot.drive.Driver.drain(400, 800L);
+                    Probe.check(p.currentBlock == block0 + 3 && p.currentHealth == hp0 + 3,
+                            "S391 DragonEssence turn-start +1/+1 triggers the settled level 3",
+                            "block=" + p.currentBlock + " hp=" + p.currentHealth);
                 } catch (Throwable t) {
                     Probe.check(false, "S391 ran without throwing", String.valueOf(t));
                 }
@@ -11117,6 +11243,88 @@ public final class Probe {
                     }
                 } catch (Throwable t) {
                     Probe.check(false, "S393 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S395 2.0.23: sandbox exhaust cards follow live update() as harmony changes", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    if (!classPresent("com.fengyun.sts.util.FengyunState")) {
+                        Log.info("  S395 skipped: FengyunState not loaded");
+                        return;
+                    }
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 39501L;
+                    spec.maxHealth = 80;
+                    spec.startHealth = 80;
+                    spec.deck = new String[]{"fengyun:WindCloudGathering", "fengyun:WindCloudGathering",
+                            "fengyun:CatchWindAndShadow", "Defend_R", "Defend_R"};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.beyond.GiantHead"};
+                    spec.playerClass = "com.fengyun.sts.characters.Fengyun";
+                    spec.playerClassEnum = (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass)
+                            Class.forName("com.fengyun.sts.characters.Fengyun$Enums").getField("FENGYUN").get(null);
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    spirepilot.drive.Driver.drain(4000, 800L);
+                    com.megacrit.cardcrawl.characters.AbstractPlayer p = AbstractDungeon.player;
+                    Class<?> fs = Class.forName("com.fengyun.sts.util.FengyunState");
+                    fs.getMethod("setWind", int.class).invoke(null, 9);
+                    fs.getMethod("setCloud", int.class).invoke(null, 9);
+                    fs.getMethod("refreshHarmony").invoke(null);
+                    for (AbstractCard c : p.hand.group) {
+                        if (c != null) {
+                            c.update();
+                        }
+                    }
+                    java.lang.reflect.Field hca = Class.forName("com.fengyun.sts.cards.AbstractFengyunCard")
+                            .getField("harmonyCostApplied");
+                    World fork = World.captureLive();
+                    int exhausted = 0;
+                    int activeApplied = 0;
+                    int cleared = 0;
+                    try {
+                        fork.install();
+                        com.megacrit.cardcrawl.characters.AbstractPlayer fp = AbstractDungeon.player;
+                        for (AbstractCard c : new java.util.ArrayList<AbstractCard>(fp.hand.group)) {
+                            if (c != null && "fengyun:WindCloudGathering".equals(c.cardID)) {
+                                spirepilot.drive.Driver.play(c, null, 0);
+                                spirepilot.drive.Driver.settleForReplay(12);
+                            }
+                        }
+                        spirepilot.drive.Driver.endTurn();
+                        spirepilot.drive.Driver.settleForReplay(24);
+                        for (AbstractCard c : fp.exhaustPile.group) {
+                            if (c != null && "fengyun:WindCloudGathering".equals(c.cardID)) {
+                                exhausted++;
+                                if (hca.getBoolean(c)) {
+                                    activeApplied++;
+                                }
+                            }
+                        }
+                        fs.getMethod("setWind", int.class).invoke(null, 0);
+                        fs.getMethod("refreshHarmony").invoke(null);
+                        spirepilot.drive.Driver.drain(20, 200L);
+                        for (AbstractCard c : fp.exhaustPile.group) {
+                            if (c != null && "fengyun:WindCloudGathering".equals(c.cardID)) {
+                                if (!hca.getBoolean(c)) {
+                                    cleared++;
+                                }
+                            }
+                        }
+                    } finally {
+                        try { fork.uninstall(); } catch (Throwable ignored) {}
+                    }
+                    Probe.check(exhausted == 2 && activeApplied == exhausted,
+                            "S395 sandbox exhaust cards apply harmony cost like the live frame",
+                            "exhausted=" + exhausted + " applied=" + activeApplied);
+                    Probe.check(cleared == exhausted,
+                            "S395 sandbox exhaust cards clear stale harmony cost when harmony ends",
+                            "exhausted=" + exhausted + " cleared=" + cleared);
+                } catch (Throwable t) {
+                    Log.error("  S395 threw", t);
+                    Probe.check(false, "S395 ran without throwing", String.valueOf(t));
                 }
             }
         });
