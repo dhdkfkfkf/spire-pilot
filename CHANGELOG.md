@@ -12,6 +12,21 @@ Spire Pilot 的完整版本历史。**每个版本只做一件事**，写清改�
 
 ## 2.0 — 战斗外的副驾驶
 
+### 2.0.25 — 意图伤害只统计攻击意图，修复每回合结束误判 UNKNOWN
+
+- **现象**：玩家反馈 2.0.24 在 Android 端常有「几乎每回合重算一次」，结束时提示
+  「结束回合的风险无法可靠判断（null）」，自动停下；手动结束回合再点自动又触发重算。
+- **根因**：这局 `GremlinLeader` 当前为非攻击意图 `UNKNOWN`，但残留了上次攻击的
+  `intentDmg=15`、`intentMultiAmt=3`。`IntentDamage.now()` 只读 `getIntentDmg()` 不检查意图类型，
+  把它算成 45 点来袭；沙盒真实模拟结束回合是 0 伤害，实机算式却判 23 HP 必死，于是每回合
+  结束都被判 `UNKNOWN` 并走自动重算；同时 `lastRisk.error` 为 null 时提示直接输出 `（null）`。
+- **改法**：`IntentDamage` 只统计 `ATTACK` / `ATTACK_BUFF` / `ATTACK_DEBUFF` / `ATTACK_DEFEND`
+  意图；新增 `Gameplay.endTurnUnknownText()`，沙盒已测出结果但实机数值不一致时显示具体实机伤害
+  与沙盒预测，错误缺失时回退「未测量」。
+- **门禁**：新增 S397 验证攻击多段、UNKNOWN 残留字段、DEFEND、ATTACK_DEBUFF、死亡怪物与风险
+  文案不再输出 null；回归 `S397/S396/S395/S394/S393/S392/S391/S254/S337/S384/S388/S390/S351/S129`
+  93/0。
+
 ### 2.0.24 — 修复「最多选 1 张」手牌界面分支爆炸导致全自动反复重算
 
 - **现象**：玩家在手机/Android 端使用 2.0.23 反馈全自动「一直抽搐，计算反复横跳」。

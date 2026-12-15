@@ -45,6 +45,14 @@ public final class IntentDamage {
                         || monster.currentHealth <= 0) {
                     continue;
                 }
+                // A non-attack intent (GremlinLeader's UNKNOWN/RALLY, buff/defend moves, ...)
+                // often leaves the previous turn's intentDmg/intentMultiAmt fields behind. 2.0.24
+                // report: GremlinLeader in=UNKNOWN dm=15 mv=3 was counted as 45 incoming, so the
+                // sandbox's correct zero-damage end turn was labelled UNKNOWN and autopilot
+                // re-solved every turn. Only real attack intents deal damage.
+                if (!isAttackIntent(monster.intent)) {
+                    continue;
+                }
                 int damage = monster.getIntentDmg();
                 if (damage <= 0) {
                     continue;
@@ -55,6 +63,13 @@ public final class IntentDamage {
             // a missing monster list means no incoming damage
         }
         return total;
+    }
+
+    private static boolean isAttackIntent(AbstractMonster.Intent intent) {
+        return intent == AbstractMonster.Intent.ATTACK
+                || intent == AbstractMonster.Intent.ATTACK_BUFF
+                || intent == AbstractMonster.Intent.ATTACK_DEBUFF
+                || intent == AbstractMonster.Intent.ATTACK_DEFEND;
     }
 
     private static int hits(AbstractMonster monster) {

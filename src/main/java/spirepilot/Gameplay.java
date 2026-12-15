@@ -4844,6 +4844,21 @@ public final class Gameplay {
         return RiskVerdict.SAFE;
     }
 
+    /**
+     * The stop reason for an unmeasurable or model-disagreeing end turn. A sandbox that measured
+     * a turn (risk.ok) has no error string -- saying "（null）" was the 2.0.24 report; name the
+     * live numbers and the prediction instead.
+     */
+    public static String endTurnUnknownText(EndTurnRisk risk, int incoming, int held) {
+        if (risk != null && risk.ok) {
+            return "结束回合的实机伤害（" + incoming + "，格挡 " + held
+                    + "）与沙盒预测不一致（" + risk.describe()
+                    + "），无法可靠判断是否致命";
+        }
+        String why = risk == null ? "无预测" : (risk.error == null ? "未测量" : risk.error);
+        return "结束回合的风险无法可靠判断（" + why + "）";
+    }
+
     /** Probe hook (S351): the four-state verdict for given numbers, without touching the fight. */
     public static String riskVerdictForTest(int hpBefore, int hpAfter, boolean ok, int incoming,
                                             int held, int hp, int playerMaxHp) {
@@ -5422,11 +5437,7 @@ public final class Gameplay {
             if (autopilot && (riskUnknown || liveDisagrees) && plan != null
                     && !plan.win && !plan.escaped) {
                 stepTarget = -1;
-                String whyUnknown = riskUnknown
-                        ? "结束回合的风险无法可靠判断（"
-                                + (lastRisk == null ? "无预测" : lastRisk.error) + "）"
-                        : "结束回合的实机伤害（" + incoming + "，格挡 " + held
-                                + "）与沙盒预测不一致，无法可靠判断是否致命";
+                String whyUnknown = Gameplay.endTurnUnknownText(lastRisk, incoming, held);
                 if (Gameplay.tryQuietReplan(whyUnknown)) {
                     return false;
                 }

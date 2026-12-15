@@ -11247,6 +11247,95 @@ public final class Probe {
             }
         });
 
+        Probe.core("S397 2.0.25: intent damage counts only attack intents", new Runnable(){
+            @Override
+            public void run() {
+                // Player report 2026-12-15 (2.0.24): GremlinLeader had a non-attack intent
+                // (in=UNKNOWN) with stale intentDmg=15 and intentMultiAmt=3 from an earlier move.
+                // IntentDamage counted 45 incoming, labelled the sandbox's correct zero-damage end
+                // turn UNKNOWN every turn, and stopped/re-solved the autopilot over and over.
+                try {
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9397L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Strike_R", "Defend_R", "Defend_R", "Bash"};
+                    spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    spirepilot.drive.Driver.drain(4000, 800L);
+                    AbstractMonster m = AbstractDungeon.getMonsters().monsters.get(0);
+                    java.lang.reflect.Field intentF = AbstractMonster.class.getDeclaredField("intent");
+                    intentF.setAccessible(true);
+                    java.lang.reflect.Field dmgF = AbstractMonster.class.getDeclaredField("intentDmg");
+                    dmgF.setAccessible(true);
+                    java.lang.reflect.Field multiF = AbstractMonster.class.getDeclaredField("intentMultiAmt");
+                    multiF.setAccessible(true);
+                    Object oldIntent = intentF.get(m);
+                    int oldDmg = dmgF.getInt(m);
+                    int oldMulti = multiF.getInt(m);
+                    int oldHp = m.currentHealth;
+                    try {
+                        m.currentHealth = oldHp > 0 ? oldHp : 10;
+                        intentF.set(m, AbstractMonster.Intent.ATTACK);
+                        dmgF.setInt(m, 10);
+                        multiF.setInt(m, 2);
+                        int attack = spirepilot.search.IntentDamage.now();
+                        Probe.check(attack == 20, "S397 an attack intent counts damage times hits",
+                                "damage=" + attack);
+
+                        intentF.set(m, AbstractMonster.Intent.UNKNOWN);
+                        dmgF.setInt(m, 15);
+                        multiF.setInt(m, 3);
+                        int unknown = spirepilot.search.IntentDamage.now();
+                        Probe.check(unknown == 0,
+                                "S397 stale damage fields on an UNKNOWN intent are ignored",
+                                "damage=" + unknown);
+
+                        intentF.set(m, AbstractMonster.Intent.DEFEND);
+                        dmgF.setInt(m, 12);
+                        multiF.setInt(m, 2);
+                        int defend = spirepilot.search.IntentDamage.now();
+                        Probe.check(defend == 0, "S397 a DEFEND intent deals no intent damage",
+                                "damage=" + defend);
+
+                        intentF.set(m, AbstractMonster.Intent.ATTACK_DEBUFF);
+                        dmgF.setInt(m, 7);
+                        multiF.setInt(m, 0);
+                        int debuff = spirepilot.search.IntentDamage.now();
+                        Probe.check(debuff == 7, "S397 ATTACK_DEBUFF counts its single hit",
+                                "damage=" + debuff);
+
+                        m.currentHealth = 0;
+                        intentF.set(m, AbstractMonster.Intent.ATTACK);
+                        dmgF.setInt(m, 10);
+                        multiF.setInt(m, 2);
+                        int dead = spirepilot.search.IntentDamage.now();
+                        Probe.check(dead == 0, "S397 a dead monster contributes no incoming damage",
+                                "damage=" + dead);
+                    } finally {
+                        intentF.set(m, oldIntent);
+                        dmgF.setInt(m, oldDmg);
+                        multiF.setInt(m, oldMulti);
+                        m.currentHealth = oldHp;
+                    }
+
+                    Gameplay.EndTurnRisk measured =
+                            new Gameplay.EndTurnRisk(23, 23, 45, true, null);
+                    String measuredText = Gameplay.endTurnUnknownText(measured, 45, 0);
+                    Probe.check(measuredText.contains("实机伤害") && !measuredText.contains("null"),
+                            "S397 a measured sandbox risk explains the live mismatch, not (null)",
+                            measuredText);
+                    Gameplay.EndTurnRisk failed =
+                            new Gameplay.EndTurnRisk(23, 23, 0, false, null);
+                    String failedText = Gameplay.endTurnUnknownText(failed, 45, 0);
+                    Probe.check(failedText.contains("未测量") && !failedText.contains("null"),
+                            "S397 an errored risk without a message never prints null",
+                            failedText);
+                } catch (Throwable t) {
+                    Probe.check(false, "S397 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
         Probe.core("S396 2.0.24: an up-to-one hand picker keeps one-card options", new Runnable(){
             @Override
             public void run() {
