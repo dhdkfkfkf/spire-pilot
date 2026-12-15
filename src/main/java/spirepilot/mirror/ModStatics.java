@@ -207,6 +207,7 @@ public final class ModStatics {
                 Enumeration<? extends ZipEntry> en = zip.entries();
                 while (en.hasMoreElements()) {
                     ZipEntry entry = en.nextElement();
+                    try {
                     String path = entry.getName();
                     if (!path.endsWith(".class")) {
                         continue;
@@ -273,9 +274,16 @@ public final class ModStatics {
                         out.add(new Object[]{type, f.getName()});
                         outKeys.add(key);
                     }
+                    } catch (Throwable t) {
+                        // One class whose field types cannot be resolved (a missing optional mod,
+                        // for example) must not abort the rest of this jar. The old single catch
+                        // around the whole jar silently skipped every class after it: Downfall's
+                        // theHexaghost.HexaMod and its combat counters were never mirrored.
+                        unloadable++;
+                    }
                 }
             } catch (Throwable t) {
-                // A broken jar contributes nothing; the report keeps the count honest.
+                // The jar itself could not be opened/iterated; the report keeps the count honest.
                 unloadable++;
             } finally {
                 if (zip != null) {

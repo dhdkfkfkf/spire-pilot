@@ -135,6 +135,7 @@ public final class ModCharProbe {
             spec.keepStartingRelics = true;
             spec.maxHealth = hp;
             spec.monsters = MONSTERS;
+            spec.notifyStartGame = true;
             Synthetic.build(spec, new Synthetic.SyntheticStep());
             Driver.drain(4000, 800L);
             Log.info("MODCHAR " + shortName(className) + " built: hp="
@@ -144,6 +145,7 @@ public final class ModCharProbe {
             result = Solver.solvePortfolio(World.captureLive(), budgetMs);
         } catch (Throwable t) {
             buildError = String.valueOf(t);
+            Log.error("MODCHAR " + shortName(className) + " build/solve threw", t);
         }
         if (result == null) {
             Log.info("MODCHAR " + shortName(className) + " SOLVE FAILED: " + buildError);

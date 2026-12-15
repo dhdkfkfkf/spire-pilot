@@ -87,6 +87,7 @@ public final class Coverage {
                 "Defend_R", "Defend_R", "Defend_R", "Bash", "Defend_R"};
         spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
         spec.relics = new String[0];
+        spec.notifyStartGame = true;
         Synthetic.build(spec, new Synthetic.SyntheticStep());
         World base = World.captureLive();
         Log.info("coverage base fight: " + Digest.ofCurrent());
@@ -372,6 +373,7 @@ public final class Coverage {
                 continue;
             }
             lastItem = "potion " + potionClass.getSimpleName();
+            Log.info("potion sweep " + (i + 1) + "/" + all.size() + ": " + potionClass.getName());
             World w = base.fork();
             String outcome;
             AbstractPotion p = null;
@@ -654,6 +656,7 @@ public final class Coverage {
             spec.keepStartingRelics = true;
             spec.deck = new String[]{"Strike_R", "Strike_R", "Strike_R", "Defend_R", "Defend_R"};
             spec.monsters = new String[]{"com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+            spec.notifyStartGame = true;
             String outcome = "ok";
             String detail = "";
             try {

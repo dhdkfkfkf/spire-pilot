@@ -96,6 +96,15 @@ public final class Synthetic {
         /** Keep the character's own starting relics instead of the spec's list. */
         public boolean keepStartingRelics;
 
+        /**
+         * Publish BaseMod's start-game subscribers once the fixture player, deck and room exist.
+         * Real runs already receive this event when the run starts; a synthetic fixture bypasses
+         * that, and mods such as Downfall initialise their combat collections there
+         * (CollectorCollection.atBattleStart then NPEs on a null list). Opt-in so normal gates do
+         * not reset mod run state on every fixture.
+         */
+        public boolean notifyStartGame;
+
         public String describe() {
             StringBuilder sb = new StringBuilder();
             sb.append("seed=").append(seed).append(" hp=").append(maxHealth)
@@ -267,6 +276,26 @@ public final class Synthetic {
         // the real game object. Silence immediately after the pre-battle block and before combat
         // starts; normal play never comes through here.
         silenceBgm(step);
+
+        if (spec.notifyStartGame) {
+            step.note("start-game subscribers", null);
+            try {
+                basemod.BaseMod.publishStartGame();
+            } catch (Throwable t) {
+                Log.warn("synthetic build: publishStartGame threw: " + t);
+            }
+            // Downfall's SneckoMod clears validColors in receiveStartGame and refills them from the
+            // dungeon update tick when a run actually starts (CardCrawlGame.isInARun). A synthetic
+            // fixture never runs that tick, leaving the offclass pool empty; SneckoPowersPotion then
+            // spins forever in generateCardChoices() looking for 3 distinct powers. Refill the pool
+            // explicitly in fixture builds.
+            try {
+                Class<?> snecko = Class.forName("sneckomod.SneckoMod");
+                snecko.getMethod("resetUnknownsLists").invoke(null);
+            } catch (Throwable ignored) {
+                // SneckoMod not loaded (or API changed) -- nothing to refill
+            }
+        }
 
         step.note("preBattlePrep", null);
         player.preBattlePrep();
@@ -567,12 +596,13 @@ public final class Synthetic {
             com.megacrit.cardcrawl.rooms.AbstractRoom.waitTimer = 0.1f;
             spirepilot.drive.Driver.begin();
             try {
-                for (int i = 0; i < 8; i++) {
+                for (int i = 0; i < 12; i++) {
                     room.update();
                     GameActionManager gam = AbstractDungeon.actionManager;
                     if (!gam.actions.isEmpty() || !gam.cardQueue.isEmpty()) {
                         spirepilot.drive.Driver.drain(4000, 800L);
                     }
+                    dismissTutorialScreen();
                     if (GameActionManager.turn >= 1 && gam.actions.isEmpty()
                             && powerHash(room) != 0L && EnergyPanel.totalCount > 0
                             && player.hand.size() > 0) {
@@ -587,6 +617,29 @@ public final class Synthetic {
 
         private static long powerHash(MonsterRoom room) {
             return room.monsters == null ? 0L : room.monsters.monsters.size();
+        }
+
+        /**
+         * Downfall (and other mods) queue a first-battle tutorial action from the battle-start hook.
+         * It opens an FTUE screen that freezes the action manager, so a synthetic fixture never
+         * draws its opening hand. Dismiss it the same way the proceed button does; no synthetic
+         * preview should wait for a tutorial click.
+         */
+        private static void dismissTutorialScreen() {
+            if (AbstractDungeon.screen != AbstractDungeon.CurrentScreen.FTUE) {
+                return;
+            }
+            try {
+                AbstractDungeon.closeCurrentScreen();
+                if (AbstractDungeon.overlayMenu != null && AbstractDungeon.overlayMenu.proceedButton != null) {
+                    AbstractDungeon.overlayMenu.proceedButton.hide();
+                }
+            } catch (Throwable ignored) {
+                // fall through to the explicit reset below
+            }
+            AbstractDungeon.isScreenUp = false;
+            AbstractDungeon.screen = AbstractDungeon.CurrentScreen.NONE;
+            AbstractDungeon.previousScreen = null;
         }
     }
 

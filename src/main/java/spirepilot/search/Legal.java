@@ -571,7 +571,8 @@ public final class Legal {
         if (a.cardPrint != null && !a.cardPrint.isEmpty()) {
             for (int i = 0; i < hand.size(); ++i) {
                 AbstractCard c = hand.get(i);
-                if (c != null && a.cardPrint.equals(spirepilot.mirror.CardPrint.of(c))) {
+                if (c != null && a.cardPrint.equals(spirepilot.mirror.CardPrint.of(c))
+                        && nameMatches(c, a)) {
                     return c;
                 }
             }
@@ -637,7 +638,9 @@ public final class Legal {
         if (a.cardPrint != null && !a.cardPrint.isEmpty()) {
             // A name + id match is NOT identity: two copies of one card can carry different state,
             // and accepting the one at the recorded index is how the wrong copy got played (B98).
-            return a.cardPrint.equals(spirepilot.mirror.CardPrint.of(c));
+            // The name still has to agree: CardPrint omits it, and modded choice cards can share one
+            // print while carrying different names (2.0.22 ColorShift).
+            return a.cardPrint.equals(spirepilot.mirror.CardPrint.of(c)) && nameMatches(c, a);
         }
         if (a.cardUuid != null && !a.cardUuid.isEmpty()) {
             return c.uuid != null && a.cardUuid.equals(c.uuid.toString());

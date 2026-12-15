@@ -91,11 +91,13 @@ F:\python\python.exe tools\audit\static_refs.py "D:\Steam\steamapps\common\SlayT
 
 产物（本次）：`evidence/audit-effects-20261102.txt`、`evidence/audit-statics-20261102.txt`。
 
-### 边界：`Collections.shuffle(List)`（不带 Random）—— 不镜像
+### `Collections.shuffle(List)`（不带 Random）—— 2.0.22 起镜像
 
-`java.util.Collections` 在第一次用到时才 `new` 一个私有静态 `Random`，它**不挂在任何游戏对象上**，
-镜像表（`Statics.ROOTS`）与克隆都碰不到它。desktop-1.0.jar 里共 4 个调用点，战斗内只有一个：
-`DiscardAtEndOfTurnAction.update`（决定「结束回合弃牌的顺序」）。
-影响范围：弃牌顺序；**不影响**任何抽牌结果、伤害、格挡或遗物触发（它们走 `AbstractDungeon.*Rng`
-与 `com.badlogic.gdx.math.MathUtils.random`，两者都已在镜像里，见 `Statics.java` RNG 段）。
-结论：登记为已知边界，不引入反射换 Random（会与 Java 8 的包可见性打架，收益只是洗牌顺序）。
+`java.util.Collections` 在第一次用到时才 `new` 一个私有静态 `Random`（JDK 8 字段 `r`），它不挂在
+任何游戏对象上。2.0.22 起把它作为 `Statics.ROOTS` 的 `CLONE` 根镜像（`World.captureLive` 捕获前用
+空列表洗牌保证非空），沙盒分叉不再推进实机的洗牌随机序列。
+
+这不只是弃牌顺序：Replay the Spire 的 `ColorShiftPower.atEndOfTurn` 也用
+`Collections.shuffle(colorList)` 抽取三个随机色相偏移；共享静态 Random 会让搜索与重放的选项不同。
+同时 `com.megacrit.cardcrawl.mod.replay.powers.ColorShiftPower#colorList` 进入
+`Statics.MOD_CONTAINERS`，让三个选项的顺序随世界状态分叉。

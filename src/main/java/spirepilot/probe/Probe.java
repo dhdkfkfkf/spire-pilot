@@ -11021,6 +11021,174 @@ public final class Probe {
             }
         });
 
+        Probe.core("S393 2.0.22: renamed choices match by name; Collections.shuffle is mirrored", new Runnable(){
+            @Override
+            public void run() {
+                // Player report 2026-12-15 (2.0.21): Replay the Spire's Snechameleon (变色异蛇) offers
+                // three color-shift choices made of renamed Dazed cards. CardPrint omits `name`, so all
+                // three shared one print; the replay matcher picked the first offered option instead
+                // of the planned color (e.g. Yellow's TPH_Confusion randomises card costs on draw) and
+                // later plays lacked the energy the search had. Collections.shuffle is also driven by
+                // JDK Collections' private static Random, which was shared with the live game.
+                try {
+                    java.util.List<AbstractCard> offered = new java.util.ArrayList<AbstractCard>();
+                    String[] colorNames = {"铜色偏移", "橙色偏移", "紫色偏移"};
+                    for (int i = 0; i < colorNames.length; i++) {
+                        AbstractCard c = new com.megacrit.cardcrawl.cards.status.Dazed();
+                        c.name = colorNames[i];
+                        offered.add(c);
+                    }
+                    String commonPrint = spirepilot.mirror.CardPrint.of(offered.get(1));
+                    Probe.check(spirepilot.mirror.CardPrint.of(offered.get(0)).equals(commonPrint),
+                            "S393 the three renamed Dazed choices share one CardPrint", commonPrint);
+                    java.util.List<AbstractCard> picked = spirepilot.drive.Driver.picksFor(
+                            offered, "Dazed", "橙色偏移", "", commonPrint);
+                    Probe.check(picked.size() == 1 && picked.get(0) == offered.get(1),
+                            "S393 picksFor follows the planned name when prints collide",
+                            "picked=" + picked.size() + (picked.isEmpty() ? "" : " name=" + picked.get(0).name));
+                    java.util.List<AbstractCard> wrong = spirepilot.drive.Driver.picksFor(
+                            offered, "Dazed", "白色偏移", "", commonPrint);
+                    Probe.check(wrong.isEmpty() && spirepilot.drive.Driver.lastPickUnmatchedForTest(),
+                            "S393 a planned color that is not offered is refused, not replaced by the first option",
+                            "picked=" + wrong.size() + " unmatched="
+                                    + spirepilot.drive.Driver.lastPickUnmatchedForTest());
+
+                    // Collections' private static Random is mirrored as a CLONE root: two forks shuffle
+                    // identically and the live stream is untouched.
+                    java.lang.reflect.Field rField = java.util.Collections.class.getDeclaredField("r");
+                    rField.setAccessible(true);
+                    Probe.check(spirepilot.mirror.Statics.isCaptured(rField),
+                            "S393 java.util.Collections.r is a mirrored root", "captured="
+                                    + spirepilot.mirror.Statics.isCaptured(rField));
+                    World root = World.captureLive();
+                    Object liveR = rField.get(null);
+                    Probe.check(liveR != null, "S393 Collections.r was initialised before capture",
+                            String.valueOf(liveR));
+                    java.io.ByteArrayOutputStream b0 = new java.io.ByteArrayOutputStream();
+                    java.io.ObjectOutputStream o0 = new java.io.ObjectOutputStream(b0);
+                    o0.writeObject(liveR);
+                    o0.flush();
+                    byte[] before = b0.toByteArray();
+                    java.util.List<Integer> firstOrder = null;
+                    java.util.List<Integer> secondOrder = null;
+                    for (int f = 0; f < 2; f++) {
+                        World w = root.fork();
+                        java.util.List<Integer> list = new java.util.ArrayList<Integer>();
+                        for (int i = 0; i < 12; i++) {
+                            list.add(Integer.valueOf(i));
+                        }
+                        try {
+                            w.install();
+                            java.util.Collections.shuffle(list);
+                        } finally {
+                            try {
+                                w.uninstall();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        if (f == 0) {
+                            firstOrder = list;
+                        } else {
+                            secondOrder = list;
+                        }
+                    }
+                    Probe.check(firstOrder.equals(secondOrder),
+                            "S393 two forks replay Collections.shuffle identically",
+                            firstOrder + " vs " + secondOrder);
+
+                    java.io.ByteArrayOutputStream b1 = new java.io.ByteArrayOutputStream();
+                    java.io.ObjectOutputStream o1 = new java.io.ObjectOutputStream(b1);
+                    o1.writeObject(rField.get(null));
+                    o1.flush();
+                    byte[] after = b1.toByteArray();
+                    Probe.check(rField.get(null) == liveR && java.util.Arrays.equals(before, after),
+                            "S393 sandbox shuffles leave the live Collections Random untouched",
+                            "sameObject=" + (rField.get(null) == liveR)
+                                    + " sameState=" + java.util.Arrays.equals(before, after));
+                    try {
+                        Class<?> csp = Class.forName(
+                                "com.megacrit.cardcrawl.mod.replay.powers.ColorShiftPower");
+                        java.lang.reflect.Field cl = csp.getDeclaredField("colorList");
+                        Probe.check(spirepilot.mirror.Statics.isCaptured(cl),
+                                "S393 ColorShiftPower.colorList is mirrored as a mutable container",
+                                "captured=" + spirepilot.mirror.Statics.isCaptured(cl));
+                    } catch (ClassNotFoundException ignored) {
+                        Log.info("  S393 ColorShiftPower not loaded; colorList check skipped");
+                    }
+                } catch (Throwable t) {
+                    Probe.check(false, "S393 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S394 2.0.22: mod state digest and compat-mode hook protection", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    boolean hasReplay = classPresent("replayTheSpire.ReplayTheSpireMod");
+                    boolean hasDownfall = classPresent("downfall.downfallMod");
+                    String md = spirepilot.mirror.ModStateDigest.digest();
+                    if (!hasReplay && !hasDownfall) {
+                        Probe.check(md.isEmpty(), "S394 no Downfall/Replay state segment without those mods",
+                                "md=" + md);
+                    } else {
+                        Probe.check(!md.isEmpty(), "S394 the mod state digest renders when the mods load",
+                                "md=" + md);
+                    }
+                    if (hasReplay) {
+                        Probe.check(md.contains("cr=") && md.contains("csl="),
+                                "S394 Replay state carries the shuffle stream and color list",
+                                "md=" + md);
+                    }
+                    if (hasDownfall) {
+                        Probe.check(md.contains("gf=") || md.contains("hx="),
+                                "S394 Downfall state carries ghostflame / hexaghost state",
+                                "md=" + md);
+                    }
+                    if (classPresent("theHexaghost.HexaMod")) {
+                        java.lang.reflect.Field hxf = Class.forName("theHexaghost.HexaMod")
+                                .getDeclaredField("cards_exhausted_this_turn");
+                        Probe.check(spirepilot.mirror.Statics.isCaptured(hxf),
+                                "S394 HexaMod scalar is in the mirror specs",
+                                "captured=" + spirepilot.mirror.Statics.isCaptured(hxf));
+                    }
+                    AbstractCard strike = new com.megacrit.cardcrawl.cards.red.Strike_Red();
+                    Probe.check(spirepilot.mirror.ModStateDigest.cardExtra(strike).isEmpty(),
+                            "S394 vanilla card digest extra stays empty", "extra="
+                                    + spirepilot.mirror.ModStateDigest.cardExtra(strike));
+                    Probe.check(spirepilot.mirror.Digest.classifyForExecution(
+                                    "t=1 | P hp=1/1 | md=gf=a",
+                                    "t=1 | P hp=1/1 | md=gf=b")
+                                    == spirepilot.mirror.Digest.Diff.POSITION,
+                            "S394 a changed md segment counts as POSITION",
+                            String.valueOf(spirepilot.mirror.Digest.classifyForExecution(
+                                    "t=1 | P hp=1/1 | md=gf=a",
+                                    "t=1 | P hp=1/1 | md=gf=b")));
+
+                    spirepilot.mirror.CompatMode.setForTest(Boolean.TRUE, Boolean.TRUE);
+                    spirepilot.mirror.CompatMode.setHookDependentForTest(Boolean.TRUE);
+                    Probe.check(!spirepilot.mirror.CompatMode.effectiveCombat()
+                                    && !spirepilot.mirror.CompatMode.effectiveOther(),
+                            "S394 hook-dependent mods disable compat-mode muting",
+                            "effective=" + spirepilot.mirror.CompatMode.effectiveCombat() + "/"
+                                    + spirepilot.mirror.CompatMode.effectiveOther());
+                    Probe.check(spirepilot.mirror.CompatMode.label().contains("暂停"),
+                            "S394 the label explains that compat mode is paused",
+                            spirepilot.mirror.CompatMode.label());
+                    spirepilot.mirror.CompatMode.setHookDependentForTest(Boolean.FALSE);
+                    Probe.check(spirepilot.mirror.CompatMode.effectiveCombat()
+                                    && spirepilot.mirror.CompatMode.effectiveOther(),
+                            "S394 other mod sets keep compat-mode muting",
+                            "effective=" + spirepilot.mirror.CompatMode.effectiveCombat() + "/"
+                                    + spirepilot.mirror.CompatMode.effectiveOther());
+                    spirepilot.mirror.CompatMode.setHookDependentForTest(null);
+                    spirepilot.mirror.CompatMode.setForTest(null);
+                } catch (Throwable t) {
+                    Probe.check(false, "S394 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
         Probe.core("S362 2.0: the out-of-combat advice switch defaults on and can be turned off",
                 new Runnable(){
             @Override

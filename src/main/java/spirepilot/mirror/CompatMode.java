@@ -47,6 +47,9 @@ public final class CompatMode {
     /** Test seam: non-null overrides the file (see Probe S273). */
     private static Boolean pinnedCombat;
     private static Boolean pinnedOther;
+    /** Test seam for the hook-dependent-mod protection; null = detect loaded mods. */
+    private static Boolean pinnedHookDependent;
+    private static Boolean hookDependentCached;
     private static boolean cachedCombat;
     private static boolean cachedOther;
     private static boolean cachedLoaded;
@@ -71,6 +74,39 @@ public final class CompatMode {
         }
         refresh();
         return cachedOther;
+    }
+
+    /**
+     * Replay the Spire (TPH_Confusion on receivePostDraw) and Downfall (battle start, card use,
+     * exhaust, collector hooks, ...) implement core mechanics as BaseMod subscribers. Muting those
+     * dispatches inside a sandbox removes their effects from the prediction, so the switch is not
+     * applied while either mod is loaded.
+     */
+    public static boolean hookDependentModsPresent() {
+        if (pinnedHookDependent != null) {
+            return pinnedHookDependent.booleanValue();
+        }
+        if (hookDependentCached == null) {
+            hookDependentCached = Boolean.valueOf(
+                    ModStatics.resolve("replayTheSpire.ReplayTheSpireMod") != null
+                            || ModStatics.resolve("downfall.downfallMod") != null);
+        }
+        return hookDependentCached.booleanValue();
+    }
+
+    /** Combat hooks actually muted inside a sandbox (requested AND compatible with loaded mods). */
+    public static boolean effectiveCombat() {
+        return combat() && !hookDependentModsPresent();
+    }
+
+    /** Non-combat events actually muted inside a sandbox. */
+    public static boolean effectiveOther() {
+        return other() && !hookDependentModsPresent();
+    }
+
+    /** Test seam: force the hook-dependent-mod protection; {@code null} restores detection. */
+    public static void setHookDependentForTest(Boolean value) {
+        pinnedHookDependent = value;
     }
 
     private static void refresh() {
@@ -182,6 +218,9 @@ public final class CompatMode {
         boolean o = other();
         if (!c && !o) {
             return "默认模式";
+        }
+        if (hookDependentModsPresent()) {
+            return "默认模式（Replay/Downfall 依赖战斗钩子，兼容开关已暂停）";
         }
         if (c && o) {
             return "兼容实验模式（两组都跳过）";

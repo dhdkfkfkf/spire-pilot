@@ -185,6 +185,13 @@ public final class Digest {
             if (!fengyun.isEmpty()) {
                 sb.append(" | fy=").append(fengyun);
             }
+            // 2.0.22: Downfall / Replay combat state that the World mirrors but the standard digest
+            // fields do not name (ghostflames, function queue, spellbook, shuffle stream, ...).
+            // Empty when none of those mods is loaded, so vanilla keys stay byte-identical.
+            String modState = ModStateDigest.digest();
+            if (!modState.isEmpty()) {
+                sb.append(" | md=").append(modState);
+            }
         } catch (Throwable t) {
             sb.append(" | unreadable:").append(t.getClass().getSimpleName());
         }
@@ -268,9 +275,10 @@ public final class Digest {
         if ("sc".equals(tag)) {
             return Diff.UNKNOWN;
         }
-        // Fengyun's static combat state (free copy, once-per-turn damage, counters) decides legal
-        // plays and damage, so a change invalidates the remaining line; treat it as POSITION.
-        if ("fy".equals(tag)) {
+        // Fengyun's static combat state (free copy, once-per-turn damage, counters) and the
+        // Downfall/Replay mod state segment decide legal plays, damage and choices, so a change
+        // invalidates the remaining line; treat both as POSITION.
+        if ("fy".equals(tag) || "md".equals(tag)) {
             return Diff.POSITION;
         }
         if ("P".equals(tag)) {
@@ -343,6 +351,12 @@ public final class Digest {
         }
         if (segment.startsWith("sc=")) {
             return "sc";
+        }
+        if (segment.startsWith("fy=")) {
+            return "fy";
+        }
+        if (segment.startsWith("md=")) {
+            return "md";
         }
         return "?";
     }
@@ -559,6 +573,7 @@ public final class Digest {
             // "the same card" means (2026-11-02, user m02302).
             if (c != null) {
                 sb.append(CardPrint.digestExtra(c));
+                sb.append(ModStateDigest.cardExtra(c));
             }
         }
         return sb.toString();

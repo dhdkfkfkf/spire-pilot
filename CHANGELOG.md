@@ -12,6 +12,25 @@ Spire Pilot 的完整版本历史。**每个版本只做一件事**，写清改�
 
 ## 2.0 — 战斗外的副驾驶
 
+### 2.0.22 — 兼容 Replay the Spire 与 Downfall（崩坠），Digest 并入 Mod 战斗状态
+
+- **重放失败修复（Replay the Spire 变色异蛇）**：`ColorShiftPower.atEndOfTurn` 用
+  `Collections.shuffle(colorList)` 抽出三个改名的「眩晕」选项；选项卡面指纹相同，原来的按指纹匹配会
+  永远选第一个。现在具名选项优先按显示名匹配（`matchOffered` / `Legal.handCard` / `picksFor`），
+  `java.util.Collections#r` 与 `ColorShiftPower#colorList` 进入镜像，沙盒不再推进实机的洗牌随机序列。
+- **Digest 纳入 Mod 状态**：新增 `ModStateDigest`，主 Digest 末尾输出 `md=` 段，卡牌指纹并入稳定的
+  Mod 字段与 cardmods。覆盖 Replay 的洗牌流、颜色列表、Onyx、shielding，以及 Downfall 的
+  Hexaghost ghostflame / 锁骨牌、Automaton、Collector、Awakened、Hermit、Slimebound、Guardian、
+  Gremlin 状态；`md=` 变化按 POSITION 处理。修复 `ModStatics` 扫描 jar 时单个类加载失败就放弃
+  整包后续类的问题（现按类容错）。
+- **兼容模式保护**：检测到 Replay the Spire 或 Downfall 时自动暂停兼容实验模式的战斗钩子静音，
+  因为它们依赖 BaseMod 钩子实现战斗机制；标签明确显示「兼容开关已暂停」。
+- **合成与搜索兼容**：合成战斗前发布 `BaseMod.publishStartGame` 并关闭 Downfall 教程屏 /
+  重置 Snecko 未知牌池；沙盒 drain 每帧推进 Mod 的 `AbstractGameEffect`，避免计时动作卡死。
+- **门禁**：S393（改名选项匹配、`Collections.r` 与 `colorList` 镜像）、S394（Mod 状态 digest、
+  兼容模式保护）；`modchar` Replay+Downfall+stslib 下 10 个 Mod 角色全部通过；回归
+  `S393/S392/S391/S394/S254/S337/S384/S388/S390/S129` 66/0。
+
 ### 2.0.21 — 沙盒补跑手牌 update()，修复抽牌后的费用不一致
 
 - **现象**：2.0.20 风云玩家反馈自动模式在「捕风捉影」抽牌后停止：计划手牌是 `TianDaoWuJi`，实况是

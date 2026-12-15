@@ -684,6 +684,11 @@ public final class Driver {
                 // B76 (m21391): a card the engine just exhausted comes back with the cost the live game
                 // gives it (ExhaustCardEffect resets the attributes; we never run that effect).
                 spirepilot.mirror.ExhaustAttrs.sync();
+                // Downfall/other mods use actions that wait for a presentation effect's own update
+                // (TimedVFXAction: isDone = effect.isDone). The sandbox never runs the render loop's
+                // effect update, so such an action would spin until the drain budget dies. Tick the
+                // awaited effect here, once per engine frame, the way the render loop would.
+                tickWaitedEffect(gam.currentAction);
             }
             long updateTaken = System.nanoTime() - updateStart;
             updateNanos += updateTaken;
@@ -862,6 +867,63 @@ public final class Driver {
                 Log.info("sandbox: the player left the fight (escape animation finished): room.isBattleOver=true"
                         + " smoked=" + room.smoked + " turn=" + GameActionManager.turn
                         + " hp=" + p.currentHealth + "/" + p.maxHealth + " escapes=" + escapesSeen);
+            }
+        }
+    }
+
+    private static final java.util.Map<Class<?>, java.lang.reflect.Field[]> WAITED_EFFECTS =
+            new java.util.WeakHashMap<Class<?>, java.lang.reflect.Field[]>();
+
+    /** Sandbox only: advance an AbstractGameEffect a mod action is waiting on (e.g. TimedVFXAction). */
+    private static void tickWaitedEffect(Object action) {
+        if (action == null) {
+            return;
+        }
+        Class<?> k = action.getClass();
+        if (spirepilot.util.Provenance.isGame(k)) {
+            return;
+        }
+        java.lang.reflect.Field[] fields = WAITED_EFFECTS.get(k);
+        if (fields == null) {
+            java.util.List<java.lang.reflect.Field> found = new java.util.ArrayList<java.lang.reflect.Field>();
+            for (Class<?> c = k; c != null && c != Object.class; c = c.getSuperclass()) {
+                java.lang.reflect.Field[] declared;
+                try {
+                    declared = c.getDeclaredFields();
+                } catch (Throwable t) {
+                    break;
+                }
+                for (int i = 0; i < declared.length; i++) {
+                    java.lang.reflect.Field f = declared[i];
+                    if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        continue;
+                    }
+                    if (com.megacrit.cardcrawl.vfx.AbstractGameEffect.class.isAssignableFrom(f.getType())) {
+                        try {
+                            f.setAccessible(true);
+                            found.add(f);
+                        } catch (Throwable ignored) {
+                            // not readable -- nothing to tick
+                        }
+                    }
+                }
+            }
+            fields = found.toArray(new java.lang.reflect.Field[0]);
+            WAITED_EFFECTS.put(k, fields);
+        }
+        for (int i = 0; i < fields.length; i++) {
+            try {
+                Object v = fields[i].get(action);
+                if (v instanceof com.megacrit.cardcrawl.vfx.AbstractGameEffect) {
+                    com.megacrit.cardcrawl.vfx.AbstractGameEffect e =
+                            (com.megacrit.cardcrawl.vfx.AbstractGameEffect) v;
+                    if (!e.isDone) {
+                        e.update();
+                    }
+                }
+            } catch (Throwable t) {
+                Log.warnEvery("waited-effect-" + k.getName(), 60000L,
+                        "sandbox effect wait threw for " + k.getName() + ": " + t);
             }
         }
     }
@@ -2701,7 +2763,13 @@ public final class Driver {
                     return c;
                 }
                 if (pass == 1 && print != null && !print.isEmpty()
-                        && print.equals(spirepilot.mirror.CardPrint.of(c))) {
+                        && print.equals(spirepilot.mirror.CardPrint.of(c))
+                        && (name == null || name.isEmpty() || name.equals(c.name))) {
+                    // 2.0.22: CardPrint deliberately leaves `name` out (normal cards derive it from
+                    // the id), so two different named choices can share one print. Mod choice screens
+                    // do this: Replay the Spire's ColorShift offers three Dazed cards renamed to the
+                    // color shifts. Without the name check the print pass always took the first
+                    // offered option, replaying a different color than the plan had chosen.
                     return c;
                 }
                 // B203 (upstream 1.0.6): once the plan recorded the card's STATE, id/name are NOT

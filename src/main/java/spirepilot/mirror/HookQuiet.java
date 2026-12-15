@@ -12,6 +12,7 @@ import com.megacrit.cardcrawl.potions.AbstractPotion;
 import com.megacrit.cardcrawl.powers.AbstractPower;
 import com.megacrit.cardcrawl.relics.AbstractRelic;
 import com.megacrit.cardcrawl.rooms.AbstractRoom;
+import spirepilot.util.Log;
 
 /**
  * B197 (user 2026-11-19): a sandbox window can OPTIONALLY keep BaseMod combat events to itself.
@@ -81,14 +82,39 @@ public final class HookQuiet {
     private HookQuiet() {
     }
 
+    private static boolean warnedHookProtection;
+
+    private static void noteHookProtection() {
+        if (!warnedHookProtection) {
+            warnedHookProtection = true;
+            Log.warn("compat mode: hook muting is kept off because Replay the Spire / Downfall"
+                    + " implement combat mechanics in BaseMod hooks; the sandbox prediction would"
+                    + " otherwise omit their effects");
+        }
+    }
+
     /** True while a window is installed AND the player muted the 15 combat hooks (default off). */
     public static boolean combatMuted() {
-        return World.anyInstalled() && CompatMode.combat();
+        if (!World.anyInstalled() || !CompatMode.combat()) {
+            return false;
+        }
+        if (CompatMode.hookDependentModsPresent()) {
+            noteHookProtection();
+            return false;
+        }
+        return true;
     }
 
     /** True while a window is installed AND the player muted the 6 non-combat events (default off). */
     public static boolean otherMuted() {
-        return World.anyInstalled() && CompatMode.other();
+        if (!World.anyInstalled() || !CompatMode.other()) {
+            return false;
+        }
+        if (CompatMode.hookDependentModsPresent()) {
+            noteHookProtection();
+            return false;
+        }
+        return true;
     }
 
     static void count() {

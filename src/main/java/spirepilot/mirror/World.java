@@ -49,6 +49,7 @@ public final class World {
         // capture that changes nothing (one reflective read per mod object-static).
         StaticEntities.sync();
         FengyunStatics.sync();
+        Statics.ensureShuffleRandom();
         Statics.Spec[] specs = Statics.specs();
         World w = new World(specs);
         Cloner cloner = new Cloner();

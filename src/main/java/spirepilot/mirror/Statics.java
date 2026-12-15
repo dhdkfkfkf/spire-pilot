@@ -114,6 +114,11 @@ public final class Statics {
             // jitter, CardGroup.random, PummelDamageAction, the vanilla characters) and 14 classes in
             // Narmaya alone. A plain non-final static, so it swaps like any other root.
             {com.badlogic.gdx.math.MathUtils.class, "random"},
+            // java.util.Collections' private static Random (JDK 8: field `r`). Collections.shuffle(List)
+            // uses it for discard order, and mods use the same call for combat choices (Replay the
+            // Spire's ColorShiftPower shuffles its color list and offers three random effects).
+            // Left shared, search forks advance the live stream and a replay re-shuffles differently.
+            {java.util.Collections.class, "r"},
             // Not a list: a single accumulating MetricData record. It is cloned rather than
             // swapped as a container, so a simulated combat cannot append to the live run's metrics.
             {com.megacrit.cardcrawl.core.CardCrawlGame.class, "metricData"},
@@ -190,6 +195,57 @@ public final class Statics {
             // stopped on "the planned card is no longer in hand". Deep-copied with the hand cloner and
             // restored on uninstall, so the sandbox queues into its own list.
             {"zixiu.ui.DeferredCardInsert", "PENDING"},
+            // Replay the Spire (变色异蛇/Snechameleon): ColorShiftPower.atEndOfTurn calls
+            // Collections.shuffle(colorList) and offers 3 of the 9 color effects; the list order is
+            // part of the choice sequence. Shared, a replay saw a different order from the branch it
+            // was verifying and picked a different color (e.g. Yellow's Confusion random card costs
+            // vs Slow), so the rest of the line no longer had the energy/cost the plan expected.
+            {"com.megacrit.cardcrawl.mod.replay.powers.ColorShiftPower", "colorList"},
+            // Replay the Spire: Onyx Gauntlets permanently raises the cost of cards drawn this turn;
+            // the list is per-turn combat state and must branch with the fight.
+            {"com.megacrit.cardcrawl.mod.replay.relics.OnyxGauntlets", "cardsIncreased"},
+            // Downfall / Hexaghost: the six ghostflames (charged flags, attack counters, ...) are a
+            // static list read by ghostflame cards and by GlobalOnCardUsePatch. Shared, a simulated
+            // attack charges the LIVE flame and siblings see each other's progress (the probe showed
+            // a stray BurnPower6 on the next character's monster).
+            {"theHexaghost.GhostflameHelper", "hexaGhostFlames"},
+            // Downfall / Awakened One: spellbook, conjure scratch list, and the "cards created this
+            // turn/combat" lists are all consulted by card effects and were reported by StaticWatch.
+            {"awakenedOne.ui.OrbitingSpells", "spellCards"},
+            {"awakenedOne.ui.OrbitingSpells", "spellCardsInscribe"},
+            {"awakenedOne.util.JediUtil", "cardsCreatedThisCombat"},
+            {"awakenedOne.util.JediUtil", "cardsCreatedThisTurn"},
+            {"awakenedOne.actions.ConjureAction", "conjuredCards"},
+            // Downfall / Hermit: one boolean per card played this turn for Dead On / Called Shot
+            // checks; cleared at turn start and mutated on card use.
+            {"hermit.cards.AbstractHermitCard", "deadOnThisTurn"},
+            // Downfall / Automaton: the card-mod cache maps a CardEffectsCardMod to the stored
+            // original card. StaticWatch named it as a leaked write; branching over it keeps
+            // compiled function cards reproducible.
+            {"automaton.FunctionHelper", "cardModsInfo"},
+    };
+
+    /**
+     * Mod-owned static object REFERENCES (not containers) whose target is combat state and must be
+     * cloned per world. A CardGroup or a plain combat object cannot be rewritten in place like
+     * {@link #MOD_CONTAINERS}; swapping the field for a CLONE root keeps two forks independent and
+     * leaves the live reference untouched.
+     */
+    private static final String[][] MOD_CLONES = {
+            // Downfall / Automaton: cards queued for the next Function compile, and the preview card.
+            {"automaton.FunctionHelper", "held"},
+            {"automaton.FunctionHelper", "secretStorage"},
+            // Downfall / Collector: the run collection and the per-battle shuffled copy cards draw from.
+            {"collector.CollectorCollection", "collection"},
+            {"collector.CollectorCollection", "combatCollection"},
+            // Downfall / Hexaghost: which ghostflame is active. Its object is one of hexaGhostFlames;
+            // the shared cloner preserves identity with the cloned list.
+            {"theHexaghost.GhostflameHelper", "activeGhostFlame"},
+            // Downfall / Slimebound: last spawned slime orb referenced by cards.
+            {"slimebound.SlimeboundMod", "mostRecentSlime"},
+            // Downfall / Hermit: the action caches the player on a static; without ownership a
+            // sandbox action leaves the live static pointing at the clone.
+            {"hermit.actions.LoneWolfAction", "p"},
     };
 
     /**
@@ -245,8 +301,30 @@ public final class Statics {
     private static Spec[] specs;
     private static String report = "";
     private static boolean loggedModContainers;
+    private static boolean shuffleRandomReady;
 
     private Statics() {
+    }
+
+    /**
+     * Makes sure {@code java.util.Collections.r} exists before a World is captured. The JDK creates
+     * that Random lazily on the first shuffle; a null cell would let every fork construct its own
+     * Random from the system clock, which is exactly the nondeterminism the CLONE spec removes.
+     */
+    public static void ensureShuffleRandom() {
+        if (shuffleRandomReady) {
+            return;
+        }
+        try {
+            java.lang.reflect.Field f = java.util.Collections.class.getDeclaredField("r");
+            f.setAccessible(true);
+            if (f.get(null) == null) {
+                java.util.Collections.shuffle(new ArrayList<Object>());
+            }
+            shuffleRandomReady = true;
+        } catch (Throwable ignored) {
+            // A JVM without the field just keeps Collections' own lazy Random.
+        }
     }
 
     /**
@@ -337,7 +415,7 @@ public final class Statics {
     public static synchronized boolean isDynamicClone(Field f) {
         for (int i = 0; i < dynamicSpecs.size(); i++) {
             Spec s = dynamicSpecs.get(i);
-            if (s.field == f) {
+            if (s.field.equals(f)) {
                 return s.kind == Kind.CLONE;
             }
         }
@@ -470,6 +548,15 @@ public final class Statics {
                 mirroredContainers.append(mirroredContainers.length() == 0 ? "" : ", ")
                         .append(MOD_SWAPPED_CONTAINERS[i][0]).append('#')
                         .append(MOD_SWAPPED_CONTAINERS[i][1]);
+            }
+        }
+        for (int i = 0; i < MOD_CLONES.length; i++) {
+            Class<?> owner = ModStatics.resolve(MOD_CLONES[i][0]);
+            if (owner != null && add(out, seen, owner, MOD_CLONES[i][1], Kind.CLONE)) {
+                modContainers++;
+                mirroredContainerKeys.add(MOD_CLONES[i][0] + '#' + MOD_CLONES[i][1]);
+                mirroredContainers.append(mirroredContainers.length() == 0 ? "" : ", ")
+                        .append(MOD_CLONES[i][0]).append('#').append(MOD_CLONES[i][1]);
             }
         }
         // Says out loud which mod card memories are mirrored, once per process: without this line a
@@ -623,7 +710,10 @@ public final class Statics {
     /** The roots, for the leak check to name what it is deliberately ignoring. */
     public static boolean isCaptured(Field f) {
         for (Spec s : specs()) {
-            if (s.field == f) {
+            // Field.equals compares declaring class + name + type; getDeclaredField returns a fresh
+            // object each call, so the identity check used here before reported false for every
+            // caller that did not hold the exact Field instance from Statics.specs().
+            if (s.field.equals(f)) {
                 return true;
             }
         }
