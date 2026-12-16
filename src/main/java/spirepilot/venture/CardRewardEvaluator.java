@@ -45,6 +45,7 @@ public final class CardRewardEvaluator {
                     BASIS, UNKNOWNS, new ArrayList<CandidateEvaluation>());
         }
         DeckProfile profile = DeckAnalyzer.analyze(deckCards);
+        double dilution = DeckAnalyzer.dilutionCost(profile);
         DeckSummary summary = profile.summary;
         List<CandidateEvaluation> evaluations = new ArrayList<CandidateEvaluation>();
         CandidateEvaluation best = null;
@@ -60,7 +61,7 @@ public final class CardRewardEvaluator {
             CardPrior prior = priors == null ? null : priors.priorFor(c.cardID);
             double priorContribution = prior == null ? 0.0 : prior.priorScore * PRIOR_WEIGHT;
             double fit = DeckAnalyzer.fitAdjust(c, profile, act);
-            double finalScore = base + priorContribution + fit;
+            double finalScore = base + priorContribution + fit - dilution;
             String fitText = DeckAnalyzer.fitNotes(c, profile, act);
             StringBuilder notes = new StringBuilder();
             notes.append("基础 ").append(fmt(base));
@@ -74,6 +75,9 @@ public final class CardRewardEvaluator {
             notes.append("；牌组修正 ").append(signed(fit));
             if (!fitText.isEmpty()) {
                 notes.append("（").append(fitText).append("）");
+            }
+            if (dilution > 0.0) {
+                notes.append("；牌组稀释 ").append(signed(-dilution));
             }
             String unknown = UNKNOWNS;
             if (prior == null) {
@@ -98,9 +102,13 @@ public final class CardRewardEvaluator {
                     VentureAdvisor.Tier.L0, 0, null, null, false, "没有可选卡牌",
                     BASIS, UNKNOWNS, evaluations);
         }
+        CandidateEvaluation skipCandidate = new CandidateEvaluation("skip", "跳过", "SKIP",
+                null, null, 0.0, 0.0, 0.0, VentureAdvisor.Tier.L0, false,
+                "baseline", "不增加卡牌，避免稀释牌组", "");
+        evaluations.add(skipCandidate);
         if (best.finalScore < 0) {
             return new DecisionResult(SCENE, VentureAdvisor.Verdict.PREFER,
-                    VentureAdvisor.Tier.L0, 70, null, null, true,
+                    VentureAdvisor.Tier.L0, 70, "skip", null, true,
                     "没有值得拿的牌（最佳 " + best.label + "：" + best.notes + "）",
                     BASIS, UNKNOWNS, evaluations);
         }
@@ -113,10 +121,14 @@ public final class CardRewardEvaluator {
                     BASIS, UNKNOWNS, evaluations);
         }
         int confidence = (int) Math.max(50, Math.min(95, 55 + gap * 8.0));
+        if (best.missingPrior) {
+            // A missing prior is not automatically a bad card, but it is less understood.
+            confidence = Math.max(40, confidence - 10);
+        }
         String reason = best.label + "（" + VentureAdvisor.rarityLabel(
                 ((AbstractCard) best.payload).rarity)
                 + VentureAdvisor.typeLabel(((AbstractCard) best.payload).type)
-                + "；" + best.notes + "）";
+                + "；" + best.notes + "；相对跳过 " + signed(best.finalScore) + "）";
         return new DecisionResult(SCENE, VentureAdvisor.Verdict.PREFER,
                 VentureAdvisor.Tier.L0, confidence, best.optionId, best.payload, false,
                 reason, BASIS, unknownSummary(evaluations), evaluations);

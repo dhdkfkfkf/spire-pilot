@@ -12610,6 +12610,95 @@ public final class Probe {
             }
         });
 
+        Probe.core("S419 out-of-combat advice: skip, dilution, real rest, concrete purge and potion legality", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    AbstractCard regret = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Regret");
+                    AbstractCard strike = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Strike_R");
+                    java.util.List<AbstractCard> deck = new java.util.ArrayList<AbstractCard>();
+                    deck.add(strike);
+                    deck.add(regret);
+                    spirepilot.venture.CardPriorTable priors =
+                            spirepilot.venture.CardPriorTable.red();
+                    spirepilot.venture.DecisionResult bad =
+                            spirepilot.venture.CardRewardEvaluator.evaluate(
+                                    java.util.Arrays.asList(
+                                            com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Regret"),
+                                            com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Regret")),
+                                    deck, 1, priors);
+                    boolean skipCandidate = false;
+                    for (int i = 0; i < bad.evaluations.size(); i++) {
+                        if ("SKIP".equals(bad.evaluations.get(i).kind)) {
+                            skipCandidate = true;
+                        }
+                    }
+                    Probe.check(bad.skip && skipCandidate && "skip".equals(bad.recommendedId),
+                            "S419 skip is a formal candidate when no card is worth taking",
+                            "verdict=" + bad.verdict + " skip=" + bad.skip
+                                    + " reasons=" + bad.reason);
+
+                    java.util.List<AbstractCard> bloated = new java.util.ArrayList<AbstractCard>();
+                    for (int i = 0; i < 32; i++) {
+                        bloated.add(com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Strike_R"));
+                    }
+                    java.util.List<AbstractCard> small = new java.util.ArrayList<AbstractCard>();
+                    for (int i = 0; i < 10; i++) {
+                        small.add(com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Strike_R"));
+                    }
+                    Probe.check(spirepilot.venture.DeckAnalyzer.dilutionCost(
+                                    spirepilot.venture.DeckAnalyzer.analyze(bloated)) > 0.0
+                                    && spirepilot.venture.DeckAnalyzer.dilutionCost(
+                                    spirepilot.venture.DeckAnalyzer.analyze(small)) == 0.0,
+                            "S419 dilution is a cycle deficit, not a raw card-count cutoff",
+                            "bloated=" + spirepilot.venture.DeckAnalyzer.dilutionCost(
+                                    spirepilot.venture.DeckAnalyzer.analyze(bloated))
+                                    + " small=" + spirepilot.venture.DeckAnalyzer.dilutionCost(
+                                    spirepilot.venture.DeckAnalyzer.analyze(small)));
+
+                    String target = spirepilot.venture.ShopEvaluator.purgeTargetName(
+                            spirepilot.venture.DeckAnalyzer.analyze(deck), deck);
+                    Probe.check(regret.name.equals(target),
+                            "S419 purge names the concrete card it would remove",
+                            "target=" + target + " curse=" + regret.name);
+                    java.util.List<spirepilot.venture.CandidateBuilder.ShopItem> purgeItems =
+                            new java.util.ArrayList<spirepilot.venture.CandidateBuilder.ShopItem>();
+                    purgeItems.add(spirepilot.venture.CandidateBuilder.purge(50, true, 100));
+                    purgeItems.add(spirepilot.venture.CandidateBuilder.keepGold());
+                    spirepilot.venture.DecisionResult purge =
+                            spirepilot.venture.ShopEvaluator.evaluate(100, purgeItems, deck, 1, priors);
+                    Probe.check(purge.recommendedPayload instanceof java.util.List
+                                    && ((java.util.List<?>) purge.recommendedPayload).size() == 1
+                                    && purge.reason.contains(regret.name)
+                                    && "删牌".equals(spirepilot.venture.ShopEvaluator
+                                    .toRoomDecision(purge).choice),
+                            "S419 shop purge recommendation carries its target and legacy label",
+                            "reason=" + purge.reason);
+
+                    spirepilot.venture.CandidateBuilder.ShopItem blockedPotion =
+                            spirepilot.venture.CandidateBuilder.potion(
+                                    new com.megacrit.cardcrawl.potions.FirePotion(),
+                                    50, false, 0, 100, "药水栏位已满");
+                    Probe.check(blockedPotion != null && !blockedPotion.purchasable
+                                    && blockedPotion.blockedReason.contains("栏位"),
+                            "S419 a potion with no free slot is not marked purchasable",
+                            blockedPotion == null ? "null" : blockedPotion.describe());
+
+                    Probe.check(spirepilot.venture.CampfireEvaluator.restHealAmount(
+                                    30, 80, null) == 24
+                                    && spirepilot.venture.CampfireEvaluator.restValue(
+                                    30, 80, null) > 4.0,
+                            "S419 campfire rest uses the actual 30% heal and exposes its amount",
+                            "heal=" + spirepilot.venture.CampfireEvaluator.restHealAmount(
+                                    30, 80, null) + " value="
+                                    + spirepilot.venture.CampfireEvaluator.restValue(
+                                    30, 80, null));
+                } catch (Throwable t) {
+                    Probe.check(false, "S419 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
         Probe.core("S403 2.0.27: auto-start setting persists and the settings modal isolates clicks", new Runnable(){
             @Override
             public void run() {

@@ -1,7 +1,9 @@
 package spirepilot.venture;
 
 import com.megacrit.cardcrawl.cards.AbstractCard;
+import com.megacrit.cardcrawl.characters.AbstractPlayer;
 import com.megacrit.cardcrawl.potions.AbstractPotion;
+import com.megacrit.cardcrawl.potions.PotionSlot;
 import com.megacrit.cardcrawl.relics.AbstractRelic;
 import com.megacrit.cardcrawl.shop.ShopScreen;
 import com.megacrit.cardcrawl.shop.StorePotion;
@@ -41,10 +43,12 @@ public final class CandidateBuilder {
         public final AbstractRelic relic;
         public final AbstractPotion potion;
         public final int slot;
+        /** Why the game would not let the player buy it even with enough gold, or "". */
+        public final String blockedReason;
 
         ShopItem(String kind, String id, String label, int price, boolean purchasable,
                  boolean alreadyPurchased, boolean unknown, AbstractCard card,
-                 AbstractRelic relic, AbstractPotion potion, int slot) {
+                 AbstractRelic relic, AbstractPotion potion, int slot, String blockedReason) {
             this.kind = kind == null ? "UNKNOWN" : kind;
             this.id = id == null ? "" : id;
             this.label = label == null ? "" : label;
@@ -56,6 +60,7 @@ public final class CandidateBuilder {
             this.relic = relic;
             this.potion = potion;
             this.slot = slot;
+            this.blockedReason = blockedReason == null ? "" : blockedReason;
         }
 
         public boolean isCard() {
@@ -120,7 +125,7 @@ public final class CandidateBuilder {
         String id = source + ":" + c.cardID + ":" + index;
         String label = c.name + (c.upgraded ? "+" : "");
         return new ShopItem("CARD", id, label, price, can, bought, false,
-                c, null, null, index);
+                c, null, null, index, "");
     }
 
     public static ShopItem relic(AbstractRelic r, int price, boolean purchased, int slot,
@@ -131,34 +136,40 @@ public final class CandidateBuilder {
         boolean can = !purchased && price > 0 && price <= gold;
         String id = "relic:" + r.relicId + ":" + slot;
         return new ShopItem("RELIC", id, r.name, price, can, purchased, true,
-                null, r, null, slot);
+                null, r, null, slot, "");
     }
 
     public static ShopItem potion(AbstractPotion p, int price, boolean purchased, int slot,
                                   int gold) {
+        return potion(p, price, purchased, slot, gold, "");
+    }
+
+    public static ShopItem potion(AbstractPotion p, int price, boolean purchased, int slot,
+                                  int gold, String blockedReason) {
         if (p == null) {
             return null;
         }
-        boolean can = !purchased && price > 0 && price <= gold;
+        String block = blockedReason == null ? "" : blockedReason;
+        boolean can = block.isEmpty() && !purchased && price > 0 && price <= gold;
         String id = "potion:" + p.ID + ":" + slot;
         return new ShopItem("POTION", id, p.name, price, can, purchased, true,
-                null, null, p, slot);
+                null, null, p, slot, block);
     }
 
     public static ShopItem purge(int price, boolean available, int gold) {
         boolean can = available && price > 0 && price <= gold;
         return new ShopItem("PURGE", "purge", "删牌", price, can, false, false,
-                null, null, null, 0);
+                null, null, null, 0, "");
     }
 
     public static ShopItem keepGold() {
         return new ShopItem("KEEP_GOLD", "keep_gold", "保留金币", 0, true, false, false,
-                null, null, null, 0);
+                null, null, null, 0, "");
     }
 
     public static ShopItem unknown(String id, String label) {
         return new ShopItem("UNKNOWN", id, label, 0, false, false, true,
-                null, null, null, 0);
+                null, null, null, 0, "");
     }
 
     /** Read every candidate from the live ShopScreen. No purchase or state write happens here. */
@@ -230,7 +241,8 @@ public final class CandidateBuilder {
                 Object o = list.get(i);
                 if (o instanceof StorePotion) {
                     StorePotion sp = (StorePotion) o;
-                    ShopItem item = potion(sp.potion, sp.price, sp.isPurchased, i, gold);
+                    ShopItem item = potion(sp.potion, sp.price, sp.isPurchased, i, gold,
+                            potionBlockReason());
                     if (item != null) {
                         out.add(item);
                     }
@@ -338,6 +350,30 @@ public final class CandidateBuilder {
         } catch (Throwable ignored) {
             return "";
         }
+    }
+
+    /** The game's actual rule for an ordinary potion purchase (Sozu / free slot). */
+    private static String potionBlockReason() {
+        try {
+            AbstractPlayer p = com.megacrit.cardcrawl.dungeons.AbstractDungeon.player;
+            if (p == null) {
+                return "";
+            }
+            if (p.hasRelic("Sozu")) {
+                return "Sozu 禁止获得药水";
+            }
+            if (p.potions != null) {
+                for (int i = 0; i < p.potions.size(); i++) {
+                    if (p.potions.get(i) instanceof PotionSlot) {
+                        return "";
+                    }
+                }
+                return "药水栏位已满";
+            }
+        } catch (Throwable ignored) {
+            // unreadable potion state: keep the candidate, the evaluator will lower confidence
+        }
+        return "";
     }
 
     private static Object privateList(ShopScreen screen, String name) throws Exception {

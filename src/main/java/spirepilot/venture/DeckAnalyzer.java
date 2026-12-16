@@ -65,6 +65,25 @@ public final class DeckAnalyzer {
     public static String fitNotes(AbstractCard card, DeckProfile deck, int act) {
         return computeFit(card, deck, act).notes;
     }
+    /**
+     * Small, explainable cost of adding another card when the current deck has no cycle support.
+     * This is NOT "cards above N are bad": it only charges when a large deck also has very little
+     * draw/discard/exhaust, which is the observable reason a new card would be diluted.
+     */
+    public static double dilutionCost(DeckProfile deck) {
+        if (deck == null || deck.cards <= 0) {
+            return 0.0;
+        }
+        double cycleCards = deck.drawCards + deck.exhaustCards * 0.5;
+        double ratio = cycleCards / (double) deck.cards;
+        if (deck.cards >= 30 && ratio < 0.12) {
+            return 0.20;
+        }
+        if (deck.cards >= 25 && ratio < 0.10) {
+            return 0.12;
+        }
+        return 0.0;
+    }
 
     private static Fit computeFit(AbstractCard card, DeckProfile deck, int act) {
         if (card == null || deck == null) {
@@ -136,13 +155,6 @@ public final class DeckAnalyzer {
         } else if (copies == 1) {
             delta -= 0.10;
             notes.add("已有同名牌");
-        }
-        if (deck.cards >= 35) {
-            delta -= 0.25;
-            notes.add("牌组偏大");
-        } else if (deck.cards >= 30) {
-            delta -= 0.15;
-            notes.add("牌组开始膨胀");
         }
         if (act == 1 && card.type == AbstractCard.CardType.ATTACK && deck.attackRatio < 0.40) {
             delta += 0.15;

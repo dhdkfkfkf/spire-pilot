@@ -1,6 +1,8 @@
 package spirepilot.venture;
 
 import com.megacrit.cardcrawl.cards.AbstractCard;
+import com.megacrit.cardcrawl.characters.AbstractPlayer;
+import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -117,8 +119,9 @@ public final class CampfireEvaluator {
                 if (option.isRest()) {
                     score = restScore;
                     evidence = "deck,heuristic";
-                    notes = "HP " + hp + "/" + maxHp + "（" + pct + "%）；休息收益 "
-                            + fmt(score);
+                    int heal = restHealAmount(hp, maxHp, AbstractDungeon.player);
+                    notes = "HP " + hp + "/" + maxHp + "（" + pct + "%）；实际回复 "
+                            + heal + "；休息收益 " + fmt(score);
                 } else if (option.isSmith()) {
                     smithOffered = true;
                     if (option.usable) {
@@ -147,10 +150,12 @@ public final class CampfireEvaluator {
                     evidence = "heuristic";
                     notes = "力量 +1 的长期收益（经验判断）";
                 } else if ("TOKE".equals(option.kind)) {
-                    score = ShopEvaluator.purgeValue(profile);
-                    evidence = "deck";
-                    notes = "删牌收益 " + fmt(score) + "（诅咒 " + profile.curses
-                            + "，基础牌 " + profile.basicCards + "，牌组 " + profile.cards + "）";
+                    score = ShopEvaluator.purgeValue(profile, deckCards);
+                    evidence = "deck,target";
+                    String target = ShopEvaluator.purgeTargetName(profile, deckCards);
+                    notes = "删牌收益 " + fmt(score)
+                            + (target.isEmpty() ? "；没有可安全删除的目标"
+                            : "；建议删除 " + target);
                 } else {
                     score = Double.NaN;
                     evidence = "unknown";
@@ -385,16 +390,39 @@ public final class CampfireEvaluator {
         return best;
     }
 
-    /** Rest value from visible missing HP and a survival bonus below half health. */
+    /**
+     * Actual campfire heal from the engine's own rule: 30% of max HP, plus 15 from Regal Pillow.
+     * The calculation is read from CampfireSleepEffect; this only clamps it to the missing HP.
+     */
+    public static int restHealAmount(int hp, int maxHp, AbstractPlayer player) {
+        if (maxHp <= 0) {
+            return 0;
+        }
+        int heal = (int) (maxHp * 0.3f);
+        try {
+            if (player != null && player.hasRelic("Regal Pillow")) {
+                heal += 15;
+            }
+        } catch (Throwable ignored) {
+            // unreadable relic state: keep the engine's base heal
+        }
+        return Math.max(0, Math.min(heal, Math.max(0, maxHp - hp)));
+    }
+
+    /** Rest value from the actual heal amount and a survival bonus below half health. */
     public static double restValue(int hp, int maxHp) {
+        return restValue(hp, maxHp, AbstractDungeon.player);
+    }
+
+    public static double restValue(int hp, int maxHp, AbstractPlayer player) {
         if (maxHp <= 0) {
             return 0.0;
         }
         int clamped = Math.max(0, Math.min(hp, maxHp));
-        double ratio = clamped / (double) maxHp;
-        double value = (1.0 - ratio) * 4.0;
-        if (ratio < 0.5) {
-            value += 2.5;
+        int heal = restHealAmount(clamped, maxHp, player);
+        double value = (heal / (double) maxHp) * 10.0;
+        if (clamped / (double) maxHp < 0.5 && heal > 0) {
+            value += 2.0;
         }
         return value;
     }

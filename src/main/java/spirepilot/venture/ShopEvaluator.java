@@ -43,6 +43,7 @@ public final class ShopEvaluator {
                                           List<AbstractCard> deckCards, int act,
                                           CardPriorTable priors) {
         DeckProfile profile = DeckAnalyzer.analyze(deckCards);
+        PurgeTarget purgeTarget = bestPurgeTarget(profile, deckCards, priors);
         List<CandidateEvaluation> evaluations = new ArrayList<CandidateEvaluation>();
         List<Combo> reliable = new ArrayList<Combo>();
         List<String> unknownItems = new ArrayList<String>();
@@ -64,7 +65,7 @@ public final class ShopEvaluator {
                 }
                 sawAnyShopItem = true;
                 CandidateEvaluation ev = evaluateItem(item, profile, deckCards, act, priors,
-                        unknownItems);
+                        purgeTarget, unknownItems);
                 if (ev != null) {
                     evaluations.add(ev);
                     if (!Double.isNaN(ev.finalScore)
@@ -89,7 +90,7 @@ public final class ShopEvaluator {
                     BASIS, UNKNOWNS, evaluations);
         }
 
-        Top top = bestTwo(gold, reliable);
+        Top top = bestTwo(gold, reliable, deckCards, act, priors);
         Combo best = top.best;
         double secondNet = top.second == null ? 0.0 : Math.max(0.0, top.second.net);
         String unknownText = unknownItems.isEmpty() ? ""
@@ -112,8 +113,16 @@ public final class ShopEvaluator {
         }
         int confidence = (int) Math.max(55, Math.min(85, 55 + best.net * 5.5));
         String labels = labels(best.selected);
+        String purgeSuffix = "";
+        for (int i = 0; i < best.selected.size(); i++) {
+            if (best.selected.get(i).item.isPurge() && purgeTarget != null) {
+                purgeSuffix = "；删牌目标：" + purgeTarget.card.name;
+                break;
+            }
+        }
         String reason = "购买 " + labels + "（共 " + best.cost + " 金币，剩余 "
-                + Math.max(0, gold - best.cost) + "；净价值 " + fmt(best.net) + "）" + unknownText;
+                + Math.max(0, gold - best.cost) + "；净价值 " + fmt(best.net) + "）"
+                + purgeSuffix + unknownText;
         List<CandidateBuilder.ShopItem> payload = new ArrayList<CandidateBuilder.ShopItem>();
         for (int i = 0; i < best.selected.size(); i++) {
             Chosen one = best.selected.get(i);
@@ -135,6 +144,7 @@ public final class ShopEvaluator {
                                                     DeckProfile profile,
                                                     List<AbstractCard> deckCards, int act,
                                                     CardPriorTable priors,
+                                                    PurgeTarget purgeTarget,
                                                     List<String> unknownItems) {
         if (item.isCard() && item.card != null) {
             DecisionResult reward = CardRewardEvaluator.evaluate(
@@ -149,7 +159,7 @@ public final class ShopEvaluator {
             String notes = "奖励评估 " + fmt(rewardValue) + "；金币成本 " + fmt(goldCost)
                     + "；净价值 " + fmt(net)
                     + (ce == null || ce.notes.isEmpty() ? "" : "；" + ce.notes)
-                    + (item.purchasable ? "" : "；不可购买/金币不足");
+                    + (item.purchasable ? "" : "；" + blockedText(item));
             return new CandidateEvaluation(item.id, item.label, item.kind, item,
                     ce == null ? null : ce.priorScore, base, fit, net,
                     VentureAdvisor.Tier.L0, ce != null && ce.missingPrior,
@@ -157,17 +167,19 @@ public final class ShopEvaluator {
                     notes, ce == null ? UNKNOWNS : ce.unknowns);
         }
         if (item.isPurge()) {
-            double value = purgeValue(profile);
+            double value = purgeTarget == null ? 0.0 : purgeTarget.value;
             double goldCost = item.price * GOLD_OPPORTUNITY_PER_GOLD;
             double net = value - goldCost;
+            String targetText = purgeTarget == null
+                    ? "没有可安全删除的目标"
+                    : "建议删除 " + purgeTarget.card.name + "（" + purgeTarget.notes + "）";
             String notes = "删牌价值 " + fmt(value) + "；金币成本 " + fmt(goldCost)
-                    + "；净价值 " + fmt(net)
-                    + "（诅咒 " + profile.curses + "，基础牌 " + profile.basicCards
-                    + "，牌组 " + profile.cards + "）"
-                    + (item.purchasable ? "" : "；不可购买/金币不足");
+                    + "；净价值 " + fmt(net) + "；" + targetText
+                    + (item.purchasable ? "" : "；" + blockedText(item));
             return new CandidateEvaluation(item.id, item.label, item.kind, item,
                     null, value, 0.0, net, VentureAdvisor.Tier.L0, false,
-                    "deck,gold", notes, "");
+                    "deck,target,gold", notes,
+                    purgeTarget == null ? "没有安全删牌目标" : "");
         }
         if ("RELIC".equals(item.kind) && item.relic != null) {
             RelicPotionKnowledge.Prior prior = RelicPotionKnowledge.relic(item.relic);
@@ -185,7 +197,8 @@ public final class ShopEvaluator {
         unknownItems.add(item.label + "(" + item.kind + ")");
         return new CandidateEvaluation(item.id, item.label, item.kind, item,
                 null, Double.NaN, 0.0, Double.NaN, VentureAdvisor.Tier.L0, true,
-                "unknown", "暂未评估（" + item.kind + "效果知识待接入/Mod商品）",
+                "unknown", "暂未评估（" + item.kind + "效果知识待接入/Mod商品）"
+                        + (item.purchasable ? "" : "；" + blockedText(item)),
                 "未评估商品：" + item.label);
     }
 
@@ -197,17 +210,18 @@ public final class ShopEvaluator {
         double net = rewardValue - goldCost;
         String notes = "先验价值 " + fmt(rewardValue) + "；金币成本 " + fmt(goldCost)
                 + "；净价值 " + fmt(net) + "；" + prior.notes
-                + (item.purchasable ? "" : "；不可购买/金币不足");
+                + (item.purchasable ? "" : "；" + blockedText(item));
         String unknown = prior.unknowns;
         if (!item.purchasable) {
-            unknown = unknown.isEmpty() ? "不可购买/金币不足" : unknown + "；不可购买/金币不足";
+            String blocked = blockedText(item);
+            unknown = unknown.isEmpty() ? blocked : unknown + "；" + blocked;
         }
         return new CandidateEvaluation(item.id, item.label, item.kind, item,
                 prior.value, rewardValue, 0.0, net, VentureAdvisor.Tier.L0, false,
                 prior.source + ",gold", notes, unknown);
     }
 
-    /** Removal value comes from the current deck profile, not a fixed 12-point purge cutoff. */
+    /** Backward-compatible coarse purge value for callers that do not pass the deck. */
     public static double purgeValue(DeckProfile profile) {
         if (profile == null) {
             return 0.0;
@@ -225,12 +239,73 @@ public final class ShopEvaluator {
         return value;
     }
 
+    /** Specific removal value: pick a real card rather than giving every purge the same score. */
+    public static double purgeValue(DeckProfile profile, List<AbstractCard> deck) {
+        PurgeTarget target = bestPurgeTarget(profile, deck, null);
+        return target == null ? 0.0 : target.value;
+    }
+
+    public static String purgeTargetName(DeckProfile profile, List<AbstractCard> deck) {
+        PurgeTarget target = bestPurgeTarget(profile, deck, null);
+        return target == null ? "" : target.card.name;
+    }
+
+    private static PurgeTarget bestPurgeTarget(DeckProfile profile, List<AbstractCard> deck,
+                                               CardPriorTable priors) {
+        if (deck == null) {
+            return null;
+        }
+        PurgeTarget best = null;
+        for (int i = 0; i < deck.size(); i++) {
+            AbstractCard c = deck.get(i);
+            if (c == null) {
+                continue;
+            }
+            int copies = profile == null ? 0 : profile.copiesOf(c.cardID);
+            double value = 0.0;
+            String note = "";
+            if (c.type == AbstractCard.CardType.CURSE) {
+                value = 5.0 + (profile == null ? 0.0 : Math.min(2.0, profile.curses * 0.5));
+                note = "诅咒，优先清理";
+            } else if (c.rarity == AbstractCard.CardRarity.BASIC
+                    && (copies >= 2 || (profile != null && profile.basicCards > 4))) {
+                value = 1.5 + Math.min(0.8, Math.max(0, copies - 1) * 0.2);
+                note = "基础牌，重复或牌组基础牌过多";
+            } else if (copies >= 2) {
+                value = 0.7 + Math.min(0.6, (copies - 2) * 0.2);
+                note = "同名牌已有 " + copies + " 张";
+            }
+            if (value > 0.0 && priors != null && copies <= 1) {
+                CardPrior prior = priors.priorFor(c.cardID);
+                if (prior != null && prior.priorScore >= 1.5) {
+                    value = 0.0;
+                    note = "核心牌，不自动删除";
+                }
+            }
+            if (value > 0.0 && (best == null || value > best.value)) {
+                best = new PurgeTarget(c, value, note);
+            }
+        }
+        return best;
+    }
+
+    private static String blockedText(CandidateBuilder.ShopItem item) {
+        if (item == null) {
+            return "不可购买";
+        }
+        if (item.blockedReason != null && !item.blockedReason.isEmpty()) {
+            return item.blockedReason;
+        }
+        return item.purchasable ? "" : "不可购买/金币不足";
+    }
+
     /**
      * Small budget DP over reliable items. Keeps the best few distinct selections per exact cost so
      * the runner-up is a genuine alternative (including another item at the same price), rather than
      * silently comparing the winner against itself.
      */
-    private static Top bestTwo(int gold, List<Combo> items) {
+    private static Top bestTwo(int gold, List<Combo> items, List<AbstractCard> deckCards,
+                               int act, CardPriorTable priors) {
         Map<Integer, List<Combo>> byCost = new LinkedHashMap<Integer, List<Combo>>();
         List<Combo> zero = new ArrayList<Combo>();
         zero.add(new Combo());
@@ -276,19 +351,25 @@ public final class ShopEvaluator {
                 }
             }
         }
-        for (int i = 1; i < all.size(); i++) {
-            Combo c = all.get(i);
+        // Re-score the small set of real combinations against the projected deck instead of
+        // assuming independent item values add up. Card + purge can change the next card's fit.
+        List<Combo> rescored = new ArrayList<Combo>(all.size());
+        for (int i = 0; i < all.size(); i++) {
+            rescored.add(rescore(all.get(i), deckCards, act, priors));
+        }
+        for (int i = 1; i < rescored.size(); i++) {
+            Combo c = rescored.get(i);
             int j = i - 1;
-            while (j >= 0 && compareCombo(c, all.get(j)) < 0) {
-                all.set(j + 1, all.get(j));
+            while (j >= 0 && compareCombo(c, rescored.get(j)) < 0) {
+                rescored.set(j + 1, rescored.get(j));
                 j--;
             }
-            all.set(j + 1, c);
+            rescored.set(j + 1, c);
         }
         Combo best = null;
         Combo second = null;
-        for (int i = 0; i < all.size(); i++) {
-            Combo c = all.get(i);
+        for (int i = 0; i < rescored.size(); i++) {
+            Combo c = rescored.get(i);
             if (best == null) {
                 best = c;
                 continue;
@@ -299,6 +380,41 @@ public final class ShopEvaluator {
             }
         }
         return new Top(best == null ? new Combo() : best, second);
+    }
+
+    /**
+     * Re-evaluate one combination after applying its known deck changes. Cards are scored against
+     * the deck as it exists after the earlier selected items; purge removes a concrete target.
+     * Relics/potions retain their conservative prior value because this phase does not model their
+     * effects as deck transformations.
+     */
+    private static Combo rescore(Combo combo, List<AbstractCard> deckCards, int act,
+                                 CardPriorTable priors) {
+        List<AbstractCard> current = new ArrayList<AbstractCard>(
+                deckCards == null ? Collections.<AbstractCard>emptyList() : deckCards);
+        double reward = 0.0;
+        for (int i = 0; i < combo.selected.size(); i++) {
+            Chosen chosen = combo.selected.get(i);
+            CandidateBuilder.ShopItem item = chosen.item;
+            if (item.isCard() && item.card != null) {
+                DecisionResult evaluated = CardRewardEvaluator.evaluate(
+                        Collections.singletonList(item.card), current, act, priors);
+                if (evaluated != null && !evaluated.evaluations.isEmpty()) {
+                    reward += Math.max(0.0, evaluated.evaluations.get(0).finalScore);
+                }
+                current.add(item.card);
+            } else if (item.isPurge()) {
+                PurgeTarget target = bestPurgeTarget(DeckAnalyzer.analyze(current), current, priors);
+                if (target != null) {
+                    reward += target.value;
+                    current.remove(target.card);
+                }
+            } else {
+                reward += Math.max(0.0, chosen.ev.baseScore);
+            }
+        }
+        return new Combo(combo.selected, combo.cost,
+                reward - combo.cost * GOLD_OPPORTUNITY_PER_GOLD);
     }
 
     private static void addTop(List<Combo> list, Combo cand) {
@@ -426,6 +542,18 @@ public final class ShopEvaluator {
         Top(Combo best, Combo second) {
             this.best = best;
             this.second = second;
+        }
+    }
+
+    private static final class PurgeTarget {
+        final AbstractCard card;
+        final double value;
+        final String notes;
+
+        PurgeTarget(AbstractCard card, double value, String notes) {
+            this.card = card;
+            this.value = value;
+            this.notes = notes == null ? "" : notes;
         }
     }
 
