@@ -325,7 +325,8 @@ public final class CandidateBuilder {
                 } else {
                     String label = optionField(o, "label");
                     if (label.isEmpty()) {
-                        label = o.getClass().getSimpleName();
+                        // The class name is an internal identifier; show something the player can read.
+                        label = "自定义篝火选项";
                     }
                     String desc = optionField(o, "description");
                     out.add(new CampfireOption("UNKNOWN",

@@ -90,7 +90,7 @@ public final class CampfireEvaluator {
         for (int i = 0; i < targets.size(); i++) {
             UpgradeTarget t = targets.get(i);
             if (t != null && !t.known) {
-                String label = t.cardId.isEmpty() ? t.label : t.cardId;
+                String label = targetName(t);
                 if (!unknownTargets.contains(label)) {
                     unknownTargets.add(label);
                 }
@@ -135,15 +135,19 @@ public final class CampfireEvaluator {
                         if (!unknownTargets.isEmpty()) {
                             unknown = "未评估升级目标：" + join(unknownTargets, ",");
                         }
+                    } else if (!unknownTargets.isEmpty()) {
+                        // Only unassessed upgrade targets: keep the pre-2.1 HP rule instead of
+                        // silently dropping the upgrade option. No card or effect is invented.
+                        score = smithFallbackScore(hp, maxHp, restScore);
+                        evidence = "heuristic,hp";
+                        missing = true;
+                        notes = "升级目标未评估；按当前 HP 选择休息或升级，不猜测牌面收益";
+                        unknown = "未评估升级目标：" + join(unknownTargets, ",");
                     } else {
                         score = Double.NaN;
                         evidence = "unknown";
                         missing = true;
-                        notes = unknownTargets.isEmpty() ? "暂无可量化升级目标"
-                                : "仅有未评估升级目标：" + join(unknownTargets, ",");
-                        if (!unknownTargets.isEmpty()) {
-                            unknown = "未评估升级目标：" + join(unknownTargets, ",");
-                        }
+                        notes = "暂无可量化升级目标";
                     }
                 } else if ("LIFT".equals(option.kind)) {
                     score = LIFT_HEURISTIC;
@@ -160,10 +164,10 @@ public final class CampfireEvaluator {
                     score = Double.NaN;
                     evidence = "unknown";
                     missing = true;
-                    notes = "暂未评估（" + option.kind + " 收益知识待接入）";
+                    notes = "暂未评估（收益知识待接入）";
                     unknown = "未评估选项：" + option.label;
                     if (option.usable) {
-                        unknownOptions.add(option.label + "(" + option.kind + ")");
+                        unknownOptions.add(option.label);
                     }
                 }
                 if (!option.usable) {
@@ -270,7 +274,7 @@ public final class CampfireEvaluator {
             try {
                 can = c.canUpgrade();
             } catch (Throwable t) {
-                out.add(unknownTarget(c, i, c.name + "+", "无法判断是否可升级，未评估"));
+                out.add(unknownTarget(c, i, safeName(c) + "+", "无法判断是否可升级，未评估"));
                 continue;
             }
             if (!can) {
@@ -313,7 +317,7 @@ public final class CampfireEvaluator {
                     out.add(new UpgradeTarget(c, i, c.cardID, label, false, Double.NaN,
                             damageGain, blockGain, magicGain, healGain, drawGain, discardGain,
                             costDelta, exhaustRemoved, etherealRemoved, innateGained,
-                            retainGained, notes, "升级效果未评估：" + safeId(c)));
+                            retainGained, notes, "升级效果未评估：" + label));
                     continue;
                 }
                 if (rawScore <= 0.01) {
@@ -322,7 +326,7 @@ public final class CampfireEvaluator {
                     out.add(new UpgradeTarget(c, i, c.cardID, label, false, Double.NaN,
                             damageGain, blockGain, magicGain, healGain, drawGain, discardGain,
                             costDelta, exhaustRemoved, etherealRemoved, innateGained,
-                            retainGained, notes, "升级效果未评估：" + safeId(c)));
+                            retainGained, notes, "升级效果未评估：" + label));
                     continue;
                 }
                 String notes = (changes.isEmpty() ? "数值提升" : changes)
@@ -354,7 +358,7 @@ public final class CampfireEvaluator {
         for (int i = 0; i < targets.size(); i++) {
             UpgradeTarget t = targets.get(i);
             if (t != null && !t.known) {
-                String label = t.cardId.isEmpty() ? t.label : t.cardId;
+                String label = targetName(t);
                 if (!unknown.contains(label)) {
                     unknown.add(label);
                 }
@@ -409,6 +413,25 @@ public final class CampfireEvaluator {
         return Math.max(0, Math.min(heal, Math.max(0, maxHp - hp)));
     }
 
+    /**
+     * Pre-2.1 campfire rule, used only when every upgrade target is unassessed: below half health
+     * rest wins, at 75% or more smith wins, and the middle band stays a tie. The score is anchored
+     * to the actual rest value so it stays comparable with the other visible options.
+     */
+    private static double smithFallbackScore(int hp, int maxHp, double restScore) {
+        if (maxHp <= 0) {
+            return restScore;
+        }
+        double pct = Math.max(0, Math.min(hp, maxHp)) / (double) maxHp;
+        if (pct >= 0.75) {
+            return restScore + 0.5;
+        }
+        if (pct < 0.50) {
+            return Math.max(0.0, restScore - 0.5);
+        }
+        return restScore;
+    }
+
     /** Rest value from the actual heal amount and a survival bonus below half health. */
     public static double restValue(int hp, int maxHp) {
         return restValue(hp, maxHp, AbstractDungeon.player);
@@ -435,7 +458,7 @@ public final class CampfireEvaluator {
                                                String notes) {
         return new UpgradeTarget(c, index, c == null ? "" : c.cardID, label, false,
                 Double.NaN, 0, 0, 0, 0, 0, 0, 0, false, false, false, false,
-                notes, "升级效果未评估：" + safeId(c));
+                notes, "升级效果未评估：" + label);
     }
 
     private static String changesText(int damageGain, int blockGain, int magicGain,
@@ -480,6 +503,17 @@ public final class CampfireEvaluator {
         return join(parts, "，");
     }
 
+    /** Display name for hints and unknown lists: never the internal card ID. */
+    private static String targetName(UpgradeTarget t) {
+        if (t == null) {
+            return "";
+        }
+        if (t.label != null && !t.label.isEmpty()) {
+            return t.label;
+        }
+        return "未命名卡牌";
+    }
+
     private static String safeName(AbstractCard c) {
         if (c == null) {
             return "";
@@ -487,17 +521,7 @@ public final class CampfireEvaluator {
         if (c.name != null && !c.name.isEmpty()) {
             return c.name;
         }
-        return c.cardID == null ? "" : c.cardID;
-    }
-
-    private static String safeId(AbstractCard c) {
-        if (c == null) {
-            return "";
-        }
-        if (c.cardID != null && !c.cardID.isEmpty()) {
-            return c.cardID;
-        }
-        return c.getClass().getSimpleName();
+        return "未命名卡牌";
     }
 
     private static String signedInt(int v) {

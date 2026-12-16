@@ -12002,6 +12002,8 @@ public final class Probe {
                                     && rSmith.reason.contains(strikeBest.label)
                                     && rSmith.evaluations.size() == fire.size()
                                     && rSmith.unknowns.contains("自定义仪式")
+                                    && !rSmith.unknowns.contains("CUSTOM")
+                                    && !rSmith.reason.contains("CUSTOM")
                                     && rSmith.reason.contains("未评估"),
                             "S409 smith compares every campfire option and names the engine-derived target",
                             "verdict=" + rSmith.verdict + " id=" + rSmith.recommendedId
@@ -12071,14 +12073,44 @@ public final class Probe {
                                     modDeck, 1);
                     spirepilot.venture.CandidateEvaluation modSmith =
                             rModOnly.evaluationFor("smith");
-                    Probe.check(rModOnly.verdict == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE
-                                    && rModOnly.recommendedPayload == null
-                                    && rModOnly.unknowns.contains("ProbeModCard")
+                    Probe.check(rModOnly.verdict == spirepilot.venture.VentureAdvisor.Verdict.PREFER
+                                    && "smith".equals(rModOnly.recommendedId)
+                                    && rModOnly.unknowns.contains("Mod测试卡")
+                                    && !rModOnly.unknowns.contains("ProbeModCard")
+                                    && !rModOnly.reason.contains("ProbeModCard")
+                                    && rModOnly.reason.contains("未评估")
                                     && modSmith != null && modSmith.missingPrior
-                                    && Double.isNaN(modSmith.finalScore),
-                            "S410 when only an unassessed Mod upgrade remains, advice refuses to guess",
-                            "verdict=" + rModOnly.verdict + " reason=" + rModOnly.reason
+                                    && !Double.isNaN(modSmith.finalScore),
+                            "S410 an unassessed Mod upgrade falls back to the HP rule instead of vanishing",
+                            "verdict=" + rModOnly.verdict + " id=" + rModOnly.recommendedId
+                                    + " reason=" + rModOnly.reason
                                     + " unknowns=" + rModOnly.unknowns);
+
+                    spirepilot.venture.DecisionResult rModLow =
+                            spirepilot.venture.CampfireEvaluator.evaluate(30, 80,
+                                    java.util.Arrays.asList(
+                                            spirepilot.venture.CandidateBuilder.campfireRest(true),
+                                            spirepilot.venture.CandidateBuilder.campfireSmith(true)),
+                                    modDeck, 1);
+                    Probe.check(rModLow.verdict == spirepilot.venture.VentureAdvisor.Verdict.PREFER
+                                    && "rest".equals(rModLow.recommendedId)
+                                    && rModLow.reason.contains("未评估"),
+                            "S410 low HP still prefers rest when the upgrade target is unassessed",
+                            "verdict=" + rModLow.verdict + " id=" + rModLow.recommendedId
+                                    + " reason=" + rModLow.reason);
+
+                    spirepilot.venture.DecisionResult rModMid =
+                            spirepilot.venture.CampfireEvaluator.evaluate(48, 80,
+                                    java.util.Arrays.asList(
+                                            spirepilot.venture.CandidateBuilder.campfireRest(true),
+                                            spirepilot.venture.CandidateBuilder.campfireSmith(true)),
+                                    modDeck, 1);
+                    Probe.check(rModMid.verdict
+                                    == spirepilot.venture.VentureAdvisor.Verdict.INDISTINGUISHABLE
+                                    && rModMid.reason.contains("差异不显著")
+                                    && rModMid.reason.contains("未评估"),
+                            "S410 the middle HP band keeps rest and smith as a visible tie",
+                            "verdict=" + rModMid.verdict + " reason=" + rModMid.reason);
 
                     java.util.List<AbstractCard> mixed =
                             new java.util.ArrayList<AbstractCard>();
@@ -12095,7 +12127,9 @@ public final class Probe {
                     Probe.check(rMixed.verdict == spirepilot.venture.VentureAdvisor.Verdict.PREFER
                                     && "smith".equals(rMixed.recommendedId)
                                     && mixedSmith != null && mixedSmith.missingPrior
-                                    && rMixed.unknowns.contains("ProbeModCard")
+                                    && rMixed.unknowns.contains("Mod测试卡")
+                                    && !rMixed.unknowns.contains("ProbeModCard")
+                                    && !rMixed.reason.contains("ProbeModCard")
                                     && rMixed.confidence <= 85
                                     && !rMixed.reason.isEmpty(),
                             "S410 a known vanilla upgrade can still be chosen while noting unknown mod targets",
@@ -12224,7 +12258,8 @@ public final class Probe {
                     modOnly.add(new ProbeModCard());
                     String modHint = spirepilot.venture.CampfireEvaluator.upgradeHint(modOnly, 1);
                     Probe.check(modHint.contains("暂无可可靠评估")
-                                    && modHint.contains("ProbeModCard"),
+                                    && modHint.contains("Mod测试卡")
+                                    && !modHint.contains("ProbeModCard"),
                             "S413 a Mod-only Smith grid warns instead of guessing a target",
                             modHint);
                     java.util.List<AbstractCard> mixed =
@@ -12233,7 +12268,8 @@ public final class Probe {
                     String mixedHint = spirepilot.venture.CampfireEvaluator.upgradeHint(mixed, 1);
                     Probe.check(mixedHint.contains("优先升级") && mixedHint.contains(best.label)
                                     && mixedHint.contains("另有未评估目标")
-                                    && mixedHint.contains("ProbeModCard"),
+                                    && mixedHint.contains("Mod测试卡")
+                                    && !mixedHint.contains("ProbeModCard"),
                             "S413 mixed Smith grid names the known target and the unassessed Mod target",
                             mixedHint);
                 } catch (Throwable t) {
