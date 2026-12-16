@@ -11494,6 +11494,754 @@ public final class Probe {
             }
         });
 
+        Probe.core("S405 2.0.28: Ironclad card priors validate against CardLibrary and stay separate", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    spirepilot.venture.CardPriorTable.resetForTest();
+                    spirepilot.venture.CardPriorTable table =
+                            spirepilot.venture.CardPriorTable.red();
+                    Probe.check(table.rawEntries() == 72 && table.resolvedCount() == 72
+                                    && table.unresolvedIds().isEmpty(),
+                            "S405 every Ironclad prior cardId resolves against the real CardLibrary",
+                            "raw=" + table.rawEntries() + " resolved=" + table.resolvedCount()
+                                    + " unresolved=" + table.unresolvedIds());
+                    spirepilot.venture.CardPrior see =
+                            table.priorFor("Seeing Red");
+                    spirepilot.venture.CardPrior offering = table.priorFor("Offering");
+                    Probe.check(see != null && Math.abs(see.priorScore - 0.36) < 1e-9
+                                    && offering != null
+                                    && Math.abs(offering.priorScore - 3.36) < 1e-9,
+                            "S405 Seeing Red and Offering priors are present with source scores",
+                            "see=" + (see == null ? "-" : see.describe())
+                                    + " offering=" + (offering == null ? "-" : offering.describe()));
+                    Probe.check(table.priorFor("Strike_R") == null
+                                    && spirepilot.venture.CardPriorTable.isKnownCardId("Seeing Red")
+                                    && !spirepilot.venture.CardPriorTable.isKnownCardId("__NoSuchCard__"),
+                            "S405 a missing prior stays missing and unknown ids are rejected loudly", "");
+                    spirepilot.venture.bench.BenchmarkTable.Entry bench =
+                            spirepilot.venture.TableOracle.forPlayer().table()
+                                    .get("Offering", 1, 20);
+                    Probe.check(bench != null && bench.fights > 0,
+                            "S405 existing benchmark evidence is still present and separate",
+                            String.valueOf(bench));
+
+                    AbstractCard strike = com.megacrit.cardcrawl.helpers.CardLibrary
+                            .getCopy("Strike_R");
+                    spirepilot.venture.DecisionResult unknown =
+                            spirepilot.venture.CardRewardEvaluator.evaluate(
+                                    Arrays.asList(strike), Arrays.asList(strike), 1, table);
+                    spirepilot.venture.CandidateEvaluation ev =
+                            unknown.evaluations.isEmpty() ? null : unknown.evaluations.get(0);
+                    Probe.check(ev != null && ev.missingPrior && ev.priorScore == null
+                                    && !ev.unknowns.isEmpty()
+                                    && ev.unknowns.contains("Strike_R"),
+                            "S405 a card without a prior remains a candidate and is marked unknown",
+                            ev == null ? "no evaluation"
+                                    : "missing=" + ev.missingPrior + " prior=" + ev.priorScore
+                                    + " unknowns=" + ev.unknowns);
+                } catch (Throwable t) {
+                    Probe.check(false, "S405 ran without throwing", String.valueOf(t));
+                } finally {
+                    spirepilot.venture.CardPriorTable.resetForTest();
+                }
+            }
+        });
+
+        Probe.core("S406 2.0.28: Ironclad priors are prior-only and DeckAnalyzer changes score with the deck", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    spirepilot.venture.CardPriorTable priors =
+                            spirepilot.venture.CardPriorTable.red();
+                    AbstractCard reaper = com.megacrit.cardcrawl.helpers.CardLibrary
+                            .getCopy("Reaper");
+                    AbstractCard bash = com.megacrit.cardcrawl.helpers.CardLibrary
+                            .getCopy("Bash");
+                    java.util.List<AbstractCard> attackHeavy =
+                            new java.util.ArrayList<AbstractCard>();
+                    for (int i = 0; i < 5; i++) {
+                        attackHeavy.add(com.megacrit.cardcrawl.helpers.CardLibrary
+                                .getCopy("Strike_R"));
+                    }
+                    attackHeavy.add(bash);
+                    java.util.List<AbstractCard> defenseHeavy =
+                            new java.util.ArrayList<AbstractCard>();
+                    for (int i = 0; i < 5; i++) {
+                        defenseHeavy.add(com.megacrit.cardcrawl.helpers.CardLibrary
+                                .getCopy("Defend_R"));
+                    }
+                    defenseHeavy.add(com.megacrit.cardcrawl.helpers.CardLibrary
+                            .getCopy("Shrug It Off"));
+                    defenseHeavy.add(bash);
+
+                    spirepilot.venture.DecisionResult rAttack =
+                            spirepilot.venture.CardRewardEvaluator.evaluate(
+                                    Arrays.asList(reaper), attackHeavy, 1, priors);
+                    spirepilot.venture.DecisionResult rDefense =
+                            spirepilot.venture.CardRewardEvaluator.evaluate(
+                                    Arrays.asList(reaper), defenseHeavy, 1, priors);
+                    spirepilot.venture.CandidateEvaluation evAttack =
+                            rAttack.evaluations.get(0);
+                    spirepilot.venture.CandidateEvaluation evDefense =
+                            rDefense.evaluations.get(0);
+                    Probe.check(evAttack.priorScore != null
+                                    && Math.abs(evAttack.priorScore - 2.43) < 1e-9
+                                    && evDefense.priorScore != null
+                                    && Math.abs(evDefense.priorScore - evAttack.priorScore) < 1e-9
+                                    && Math.abs(evAttack.finalScore - evAttack.priorScore) > 1e-6,
+                            "S406 the image prior is only one component of the final score",
+                            "prior=" + evAttack.priorScore + " final=" + evAttack.finalScore);
+                    Probe.check(evAttack.deckFit != evDefense.deckFit
+                                    && evAttack.finalScore < evDefense.finalScore
+                                    && evAttack.notes.contains("先验")
+                                    && evAttack.notes.contains("牌组修正")
+                                    && !evAttack.unknowns.isEmpty(),
+                            "S406 the same card is adjusted by the current deck profile",
+                            "attackDeckFit=" + evAttack.deckFit + " defenseDeckFit="
+                                    + evDefense.deckFit + " scores=" + evAttack.finalScore
+                                    + "/" + evDefense.finalScore + " notes=" + evAttack.notes);
+
+                    java.util.List<AbstractCard> noDup =
+                            new java.util.ArrayList<AbstractCard>();
+                    for (int i = 0; i < 5; i++) {
+                        noDup.add(com.megacrit.cardcrawl.helpers.CardLibrary
+                                .getCopy("Defend_R"));
+                    }
+                    java.util.List<AbstractCard> dup = new java.util.ArrayList<AbstractCard>(noDup);
+                    dup.add(bash);
+                    dup.add(bash);
+                    dup.add(bash);
+                    spirepilot.venture.DecisionResult rNoDup =
+                            spirepilot.venture.CardRewardEvaluator.evaluate(
+                                    Arrays.asList(bash), noDup, 1, priors);
+                    spirepilot.venture.DecisionResult rDup =
+                            spirepilot.venture.CardRewardEvaluator.evaluate(
+                                    Arrays.asList(bash), dup, 1, priors);
+                    Probe.check(rDup.evaluations.get(0).finalScore
+                                    < rNoDup.evaluations.get(0).finalScore,
+                            "S406 duplicate copies lower the marginal value",
+                            "noDup=" + rNoDup.evaluations.get(0).finalScore
+                                    + " dup=" + rDup.evaluations.get(0).finalScore);
+
+                    spirepilot.venture.VentureAdvisor.Decision legacy =
+                            spirepilot.venture.CardRewardEvaluator.toDecision(rDefense);
+                    Probe.check(legacy != null && legacy.choice == reaper
+                                    && legacy.tier == spirepilot.venture.VentureAdvisor.Tier.L0
+                                    && !legacy.basis.isEmpty() && !legacy.unknowns.isEmpty(),
+                            "S406 the legacy Decision adapter stays compatible",
+                            legacy == null ? "null" : legacy.reason);
+                } catch (Throwable t) {
+                    Probe.check(false, "S406 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S407 2.0.28: shop collects every candidate and keeps unknown items out of numeric competition", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    spirepilot.venture.CardPriorTable priors =
+                            spirepilot.venture.CardPriorTable.red();
+                    java.util.List<AbstractCard> deck =
+                            new java.util.ArrayList<AbstractCard>();
+                    for (int i = 0; i < 4; i++) {
+                        deck.add(com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Strike_R"));
+                        deck.add(com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Defend_R"));
+                    }
+                    deck.add(com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Bash"));
+
+                    AbstractCard offering = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Offering");
+                    AbstractCard reaper = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Reaper");
+                    offering.price = 20;
+                    reaper.price = 20;
+                    java.util.List<spirepilot.venture.CandidateBuilder.ShopItem> items =
+                            new java.util.ArrayList<spirepilot.venture.CandidateBuilder.ShopItem>();
+                    items.add(spirepilot.venture.CandidateBuilder.card(offering, "colored", 0, 40));
+                    items.add(spirepilot.venture.CandidateBuilder.card(reaper, "colored", 1, 40));
+                    items.add(spirepilot.venture.CandidateBuilder.relic(
+                            new com.megacrit.cardcrawl.relics.BurningBlood(), 50, false, 0, 40));
+                    items.add(spirepilot.venture.CandidateBuilder.potion(
+                            com.megacrit.cardcrawl.helpers.PotionHelper.getPotion("Fire Potion"),
+                            50, false, 0, 40));
+                    items.add(spirepilot.venture.CandidateBuilder.purge(75, true, 40));
+                    items.add(spirepilot.venture.CandidateBuilder.unknown("mystery", "神秘商品"));
+                    items.add(spirepilot.venture.CandidateBuilder.keepGold());
+                    spirepilot.venture.DecisionResult result =
+                            spirepilot.venture.ShopEvaluator.evaluate(40, items, deck, 1, priors);
+                    Probe.check(result.evaluations.size() == items.size(),
+                            "S407 every visible shop item and keep-gold is represented",
+                            "evaluations=" + result.evaluations.size() + " items=" + items.size());
+                    java.util.List<?> selected = result.recommendedPayload instanceof java.util.List
+                            ? (java.util.List<?>) result.recommendedPayload : null;
+                    int spent = 0;
+                    boolean unique = true;
+                    java.util.Set<String> ids = new java.util.HashSet<String>();
+                    boolean allCards = selected != null && selected.size() == 2;
+                    if (selected != null) {
+                        for (int i = 0; i < selected.size(); i++) {
+                            if (!(selected.get(i) instanceof spirepilot.venture.CandidateBuilder.ShopItem)) {
+                                allCards = false;
+                                continue;
+                            }
+                            spirepilot.venture.CandidateBuilder.ShopItem si =
+                                    (spirepilot.venture.CandidateBuilder.ShopItem) selected.get(i);
+                            spent += si.price;
+                            if (!ids.add(si.id)) {
+                                unique = false;
+                            }
+                            if (!si.isCard()) {
+                                allCards = false;
+                            }
+                        }
+                    }
+                    Probe.check(result.verdict == spirepilot.venture.VentureAdvisor.Verdict.PREFER
+                                    && !result.skip && allCards && spent == 40 && spent <= 40
+                                    && unique,
+                            "S407 optimizer picks an affordable, duplicate-free card combination",
+                            "verdict=" + result.verdict + " spent=" + spent
+                                    + " payload=" + result.recommendedPayload
+                                    + " reason=" + result.reason);
+                    spirepilot.venture.CandidateEvaluation relicEv =
+                            result.evaluationFor(items.get(2).id);
+                    spirepilot.venture.CandidateEvaluation potionEv =
+                            result.evaluationFor(items.get(3).id);
+                    spirepilot.venture.CandidateEvaluation unknownEv =
+                            result.evaluationFor(items.get(5).id);
+                    spirepilot.venture.RelicPotionKnowledge.Prior blood =
+                            spirepilot.venture.RelicPotionKnowledge.relic(
+                                    new com.megacrit.cardcrawl.relics.BurningBlood());
+                    spirepilot.venture.RelicPotionKnowledge.Prior fire =
+                            spirepilot.venture.RelicPotionKnowledge.potion(
+                                    com.megacrit.cardcrawl.helpers.PotionHelper.getPotion("Fire Potion"));
+                    Probe.check(relicEv != null && potionEv != null && unknownEv != null
+                                    && !relicEv.missingPrior && !potionEv.missingPrior
+                                    && unknownEv.missingPrior
+                                    && !Double.isNaN(relicEv.finalScore)
+                                    && !Double.isNaN(potionEv.finalScore)
+                                    && Double.isNaN(unknownEv.finalScore)
+                                    && "relic_tier,gold".equals(relicEv.evidence)
+                                    && "potion_tier,gold".equals(potionEv.evidence)
+                                    && blood.known && fire.known
+                                    && Math.abs(relicEv.finalScore
+                                    - (blood.value - 50 * spirepilot.venture.ShopEvaluator.GOLD_OPPORTUNITY_PER_GOLD)) < 1e-9
+                                    && Math.abs(potionEv.finalScore
+                                    - (fire.value - 50 * spirepilot.venture.ShopEvaluator.GOLD_OPPORTUNITY_PER_GOLD)) < 1e-9
+                                    && relicEv.unknowns.contains("具体效果")
+                                    && potionEv.unknowns.contains("栏位"),
+                            "S407 vanilla relics/potions use existing coarse knowledge while unknown items have no score",
+                            "relic=" + (relicEv == null ? "null" : relicEv.finalScore)
+                                    + " potion=" + (potionEv == null ? "null" : potionEv.finalScore)
+                                    + " unknown=" + (unknownEv == null ? "null" : unknownEv.finalScore));
+
+                    java.util.List<spirepilot.venture.CandidateBuilder.ShopItem> unknownOnly =
+                            new java.util.ArrayList<spirepilot.venture.CandidateBuilder.ShopItem>();
+                    unknownOnly.add(spirepilot.venture.CandidateBuilder.relic(
+                            new ProbeModRelic(), 50, false, 0, 100));
+                    unknownOnly.add(spirepilot.venture.CandidateBuilder.potion(
+                            new ProbeModPotion(), 50, false, 0, 100));
+                    unknownOnly.add(spirepilot.venture.CandidateBuilder.unknown("mystery2", "神秘商品二"));
+                    unknownOnly.add(spirepilot.venture.CandidateBuilder.keepGold());
+                    spirepilot.venture.DecisionResult rUnknown =
+                            spirepilot.venture.ShopEvaluator.evaluate(100, unknownOnly, deck, 1, priors);
+                    Probe.check(rUnknown.verdict == spirepilot.venture.VentureAdvisor.Verdict.PREFER
+                                    && rUnknown.skip && "keep_gold".equals(rUnknown.recommendedId)
+                                    && rUnknown.unknowns.contains("(RELIC)")
+                                    && rUnknown.unknowns.contains("(POTION)")
+                                    && rUnknown.reason.contains("神秘商品二")
+                                    && rUnknown.evaluations.size() == unknownOnly.size(),
+                            "S407 unknown-only stock keeps gold and never invents numeric competition",
+                            "verdict=" + rUnknown.verdict + " skip=" + rUnknown.skip
+                                    + " reason=" + rUnknown.reason + " unknowns=" + rUnknown.unknowns);
+                    java.util.List<spirepilot.venture.CandidateBuilder.ShopItem> knownRelic =
+                            new java.util.ArrayList<spirepilot.venture.CandidateBuilder.ShopItem>();
+                    knownRelic.add(spirepilot.venture.CandidateBuilder.relic(
+                            new com.megacrit.cardcrawl.relics.BurningBlood(), 1, false, 0, 100));
+                    knownRelic.add(spirepilot.venture.CandidateBuilder.keepGold());
+                    spirepilot.venture.DecisionResult rRelic =
+                            spirepilot.venture.ShopEvaluator.evaluate(100, knownRelic, deck, 1, priors);
+                    java.util.List<spirepilot.venture.CandidateBuilder.ShopItem> knownPotion =
+                            new java.util.ArrayList<spirepilot.venture.CandidateBuilder.ShopItem>();
+                    knownPotion.add(spirepilot.venture.CandidateBuilder.potion(
+                            new com.megacrit.cardcrawl.potions.FruitJuice(), 1, false, 0, 100));
+                    knownPotion.add(spirepilot.venture.CandidateBuilder.keepGold());
+                    spirepilot.venture.DecisionResult rPotion =
+                            spirepilot.venture.ShopEvaluator.evaluate(100, knownPotion, deck, 1, priors);
+                    Probe.check(rRelic.verdict == spirepilot.venture.VentureAdvisor.Verdict.PREFER
+                                    && rRelic.recommendedPayload instanceof java.util.List
+                                    && ((java.util.List<?>) rRelic.recommendedPayload).size() == 1
+                                    && ((java.util.List<?>) rRelic.recommendedPayload).get(0)
+                                    instanceof spirepilot.venture.CandidateBuilder.ShopItem
+                                    && "RELIC".equals(((spirepilot.venture.CandidateBuilder.ShopItem)
+                                    ((java.util.List<?>) rRelic.recommendedPayload).get(0)).kind)
+                                    && rPotion.verdict == spirepilot.venture.VentureAdvisor.Verdict.PREFER
+                                    && rPotion.recommendedPayload instanceof java.util.List
+                                    && ((java.util.List<?>) rPotion.recommendedPayload).size() == 1
+                                    && "POTION".equals(((spirepilot.venture.CandidateBuilder.ShopItem)
+                                    ((java.util.List<?>) rPotion.recommendedPayload).get(0)).kind),
+                            "S407 affordable vanilla relic/potion candidates can win through the same budget optimizer",
+                            "relic=" + rRelic.verdict + "/" + rRelic.reason
+                                    + " potion=" + rPotion.verdict + "/" + rPotion.reason);
+                } catch (Throwable t) {
+                    Probe.check(false, "S407 ran without throwing", String.valueOf(t));
+                } finally {
+                    spirepilot.venture.CardPriorTable.resetForTest();
+                }
+            }
+        });
+
+        Probe.core("S408 2.0.28: shop budget combinations, purge adapter and legacy compatibility", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    spirepilot.venture.CardPriorTable priors =
+                            spirepilot.venture.CardPriorTable.red();
+                    java.util.List<AbstractCard> deck = new java.util.ArrayList<AbstractCard>();
+                    for (int i = 0; i < 4; i++) {
+                        deck.add(com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Strike_R"));
+                        deck.add(com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Defend_R"));
+                    }
+                    deck.add(com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Bash"));
+
+                    AbstractCard offering = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Offering");
+                    AbstractCard reaper = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Reaper");
+                    offering.price = 30;
+                    reaper.price = 30;
+                    java.util.List<spirepilot.venture.CandidateBuilder.ShopItem> two =
+                            new java.util.ArrayList<spirepilot.venture.CandidateBuilder.ShopItem>();
+                    two.add(spirepilot.venture.CandidateBuilder.card(offering, "colored", 0, 35));
+                    two.add(spirepilot.venture.CandidateBuilder.card(reaper, "colored", 1, 35));
+                    two.add(spirepilot.venture.CandidateBuilder.keepGold());
+                    spirepilot.venture.DecisionResult tight =
+                            spirepilot.venture.ShopEvaluator.evaluate(35, two, deck, 1, priors);
+                    java.util.List<?> tightSel = tight.recommendedPayload instanceof java.util.List
+                            ? (java.util.List<?>) tight.recommendedPayload : null;
+                    Probe.check(tightSel != null && tightSel.size() == 1
+                                    && tightSel.get(0) instanceof spirepilot.venture.CandidateBuilder.ShopItem
+                                    && ((spirepilot.venture.CandidateBuilder.ShopItem) tightSel.get(0)).price == 30,
+                            "S408 a tight budget never overspends or combines unaffordable items",
+                            "payload=" + tight.recommendedPayload + " reason=" + tight.reason);
+
+                    java.util.List<spirepilot.venture.CandidateBuilder.ShopItem> both =
+                            new java.util.ArrayList<spirepilot.venture.CandidateBuilder.ShopItem>();
+                    both.add(spirepilot.venture.CandidateBuilder.card(offering, "colored", 0, 60));
+                    both.add(spirepilot.venture.CandidateBuilder.card(reaper, "colored", 1, 60));
+                    both.add(spirepilot.venture.CandidateBuilder.keepGold());
+                    spirepilot.venture.DecisionResult combo =
+                            spirepilot.venture.ShopEvaluator.evaluate(60, both, deck, 1, priors);
+                    java.util.List<?> comboSel = combo.recommendedPayload instanceof java.util.List
+                            ? (java.util.List<?>) combo.recommendedPayload : null;
+                    int comboCost = 0;
+                    boolean comboUnique = true;
+                    java.util.Set<String> comboIds = new java.util.HashSet<String>();
+                    if (comboSel != null) {
+                        for (int i = 0; i < comboSel.size(); i++) {
+                            spirepilot.venture.CandidateBuilder.ShopItem si =
+                                    (spirepilot.venture.CandidateBuilder.ShopItem) comboSel.get(i);
+                            comboCost += si.price;
+                            if (!comboIds.add(si.id)) {
+                                comboUnique = false;
+                            }
+                        }
+                    }
+                    Probe.check(combo.verdict == spirepilot.venture.VentureAdvisor.Verdict.PREFER
+                                    && comboSel != null && comboSel.size() == 2
+                                    && comboCost == 60 && comboUnique
+                                    && combo.recommendedId != null
+                                    && combo.recommendedId.indexOf('+') > 0,
+                            "S408 the budget optimizer selects a two-item combination within gold",
+                            "verdict=" + combo.verdict + " cost=" + comboCost
+                                    + " payload=" + combo.recommendedPayload);
+                    Probe.check(tight.recommendedId != null
+                                    && tight.recommendedId.indexOf('+') < 0,
+                            "S408 a single-item recommendation keeps a single identifier",
+                            "id=" + tight.recommendedId);
+                    AbstractCard sameA = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Offering");
+                    AbstractCard sameB = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Offering");
+                    sameA.price = 30;
+                    sameB.price = 30;
+                    java.util.List<spirepilot.venture.CandidateBuilder.ShopItem> tied =
+                            new java.util.ArrayList<spirepilot.venture.CandidateBuilder.ShopItem>();
+                    tied.add(spirepilot.venture.CandidateBuilder.card(sameA, "colored", 0, 35));
+                    tied.add(spirepilot.venture.CandidateBuilder.card(sameB, "colored", 1, 35));
+                    tied.add(spirepilot.venture.CandidateBuilder.keepGold());
+                    spirepilot.venture.DecisionResult rTie =
+                            spirepilot.venture.ShopEvaluator.evaluate(35, tied, deck, 1, priors);
+                    Probe.check(rTie.verdict
+                                    == spirepilot.venture.VentureAdvisor.Verdict.INDISTINGUISHABLE
+                                    && rTie.recommendedPayload == null
+                                    && rTie.evaluations.size() == 3,
+                            "S408 two equal-value affordable items stay indistinguishable",
+                            "verdict=" + rTie.verdict + " payload=" + rTie.recommendedPayload
+                                    + " reason=" + rTie.reason);
+
+                    AbstractCard pricey = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Offering");
+                    pricey.price = 100;
+                    java.util.List<spirepilot.venture.CandidateBuilder.ShopItem> poor =
+                            new java.util.ArrayList<spirepilot.venture.CandidateBuilder.ShopItem>();
+                    poor.add(spirepilot.venture.CandidateBuilder.card(pricey, "colored", 0, 10));
+                    poor.add(spirepilot.venture.CandidateBuilder.keepGold());
+                    spirepilot.venture.DecisionResult rPoor =
+                            spirepilot.venture.ShopEvaluator.evaluate(10, poor, deck, 1, priors);
+                    spirepilot.venture.CandidateEvaluation poorEv =
+                            rPoor.evaluationFor(poor.get(0).id);
+                    Probe.check(rPoor.verdict == spirepilot.venture.VentureAdvisor.Verdict.PREFER
+                                    && rPoor.skip && "keep_gold".equals(rPoor.recommendedId)
+                                    && poorEv != null && poorEv.notes.contains("不可购买/金币不足"),
+                            "S408 unaffordable cards are not chosen and explain why",
+                            "verdict=" + rPoor.verdict + " reason=" + rPoor.reason);
+
+                    java.util.List<AbstractCard> curseDeck =
+                            new java.util.ArrayList<AbstractCard>();
+                    for (int i = 0; i < 5; i++) {
+                        curseDeck.add(com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Regret"));
+                    }
+                    java.util.List<spirepilot.venture.CandidateBuilder.ShopItem> purgeOnly =
+                            new java.util.ArrayList<spirepilot.venture.CandidateBuilder.ShopItem>();
+                    purgeOnly.add(spirepilot.venture.CandidateBuilder.purge(75, true, 100));
+                    purgeOnly.add(spirepilot.venture.CandidateBuilder.keepGold());
+                    spirepilot.venture.DecisionResult rPurge =
+                            spirepilot.venture.ShopEvaluator.evaluate(100, purgeOnly, curseDeck, 1, priors);
+                    spirepilot.venture.VentureAdvisor.RoomDecision legacy =
+                            spirepilot.venture.ShopEvaluator.toRoomDecision(rPurge);
+                    Probe.check(rPurge.verdict == spirepilot.venture.VentureAdvisor.Verdict.PREFER
+                                    && !rPurge.skip && rPurge.recommendedPayload instanceof java.util.List
+                                    && ((java.util.List<?>) rPurge.recommendedPayload).size() == 1
+                                    && legacy != null && "删牌".equals(legacy.choice)
+                                    && legacy.verdict == rPurge.verdict
+                                    && !legacy.basis.isEmpty() && !legacy.unknowns.isEmpty(),
+                            "S408 purge is valued from the current deck and the legacy adapter stays compatible",
+                            "verdict=" + rPurge.verdict + " legacyChoice="
+                                    + (legacy == null ? "null" : legacy.choice)
+                                    + " reason=" + rPurge.reason);
+                    spirepilot.venture.bench.BenchmarkTable.Entry bench =
+                            spirepilot.venture.TableOracle.forPlayer().table()
+                                    .get("Offering", 1, 20);
+                    Probe.check(bench != null && bench.fights > 0,
+                            "S408 shop evaluation does not overwrite benchmark evidence",
+                            String.valueOf(bench));
+                } catch (Throwable t) {
+                    Probe.check(false, "S408 ran without throwing", String.valueOf(t));
+                } finally {
+                    spirepilot.venture.CardPriorTable.resetForTest();
+                }
+            }
+        });
+
+        Probe.core("S409 2.0.28: campfire evaluates upgrades from the game's own copy/upgrade behavior", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    AbstractCard strike = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Strike_R");
+                    AbstractCard defend = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Defend_R");
+                    AbstractCard bludgeon = com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Bludgeon");
+                    java.util.List<AbstractCard> deck = new java.util.ArrayList<AbstractCard>();
+                    deck.add(strike);
+                    deck.add(defend);
+                    deck.add(bludgeon);
+                    java.util.List<spirepilot.venture.CampfireEvaluator.UpgradeTarget> targets =
+                            spirepilot.venture.CampfireEvaluator.upgradeTargets(deck, 1);
+                    Probe.check(targets.size() == 3,
+                            "S409 every upgradable deck card gets an upgrade assessment",
+                            "targets=" + targets.size());
+                    spirepilot.venture.CampfireEvaluator.UpgradeTarget strikeTarget = null;
+                    spirepilot.venture.CampfireEvaluator.UpgradeTarget defendTarget = null;
+                    spirepilot.venture.CampfireEvaluator.UpgradeTarget best =
+                            spirepilot.venture.CampfireEvaluator.bestKnownTarget(deck, 1);
+                    for (int i = 0; i < targets.size(); i++) {
+                        spirepilot.venture.CampfireEvaluator.UpgradeTarget t = targets.get(i);
+                        if ("Strike_R".equals(t.cardId)) {
+                            strikeTarget = t;
+                        } else if ("Defend_R".equals(t.cardId)) {
+                            defendTarget = t;
+                        }
+                    }
+                    Probe.check(strikeTarget != null && defendTarget != null
+                                    && strikeTarget.known && defendTarget.known
+                                    && strikeTarget.damageGain == 3
+                                    && Math.abs(strikeTarget.score - 1.8) < 1e-9
+                                    && defendTarget.blockGain == 3
+                                    && Math.abs(defendTarget.score - 1.5) < 1e-9
+                                    && best != null && "Bludgeon".equals(best.cardId)
+                                    && best.known && best.score > strikeTarget.score,
+                            "S409 upgrade deltas come from makeCopy()+upgrade() and pick the best target",
+                            "strike=" + (strikeTarget == null ? "null"
+                                    : strikeTarget.damageGain + "/" + strikeTarget.score)
+                                    + " defend=" + (defendTarget == null ? "null"
+                                    : defendTarget.blockGain + "/" + defendTarget.score)
+                                    + " best=" + (best == null ? "null" : best.label + "/" + best.score));
+                    Probe.check(!strike.upgraded && strike.baseDamage == 6
+                                    && !defend.upgraded && defend.baseBlock == 5,
+                            "S409 upgrade assessment never mutates the live deck cards",
+                            "strike=" + strike.baseDamage + " upgraded=" + strike.upgraded
+                                    + " defend=" + defend.baseBlock + " upgraded=" + defend.upgraded);
+
+                    java.util.List<AbstractCard> combatDeck = new java.util.ArrayList<AbstractCard>();
+                    combatDeck.add(com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Strike_R"));
+                    combatDeck.add(com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Defend_R"));
+                    java.util.List<spirepilot.venture.CandidateBuilder.CampfireOption> fire =
+                            new java.util.ArrayList<spirepilot.venture.CandidateBuilder.CampfireOption>();
+                    fire.add(spirepilot.venture.CandidateBuilder.campfireRest(true));
+                    fire.add(spirepilot.venture.CandidateBuilder.campfireSmith(true));
+                    fire.add(spirepilot.venture.CandidateBuilder.campfireLift(true));
+                    fire.add(spirepilot.venture.CandidateBuilder.campfireToke(true));
+                    fire.add(spirepilot.venture.CandidateBuilder.campfireDig(true));
+                    fire.add(spirepilot.venture.CandidateBuilder.campfireRecall(true));
+                    fire.add(spirepilot.venture.CandidateBuilder.campfireOption(
+                            "CUSTOM", "custom", "自定义仪式", true, true));
+                    spirepilot.venture.DecisionResult rSmith =
+                            spirepilot.venture.CampfireEvaluator.evaluate(70, 80, fire, combatDeck, 1);
+                    spirepilot.venture.CampfireEvaluator.UpgradeTarget strikeBest =
+                            spirepilot.venture.CampfireEvaluator.bestKnownTarget(combatDeck, 1);
+                    spirepilot.venture.VentureAdvisor.RoomDecision legacy =
+                            spirepilot.venture.CampfireEvaluator.toRoomDecision(rSmith);
+                    Probe.check(rSmith.verdict == spirepilot.venture.VentureAdvisor.Verdict.PREFER
+                                    && !rSmith.skip && "smith".equals(rSmith.recommendedId)
+                                    && rSmith.recommendedPayload
+                                    instanceof spirepilot.venture.CandidateBuilder.CampfireOption
+                                    && rSmith.reason.contains(strikeBest.label)
+                                    && rSmith.evaluations.size() == fire.size()
+                                    && rSmith.unknowns.contains("自定义仪式")
+                                    && rSmith.reason.contains("未评估"),
+                            "S409 smith compares every campfire option and names the engine-derived target",
+                            "verdict=" + rSmith.verdict + " id=" + rSmith.recommendedId
+                                    + " reason=" + rSmith.reason);
+                    spirepilot.venture.CandidateEvaluation digEv = rSmith.evaluationFor("dig");
+                    spirepilot.venture.CandidateEvaluation recallEv = rSmith.evaluationFor("recall");
+                    spirepilot.venture.CandidateEvaluation customEv = rSmith.evaluationFor("custom");
+                    Probe.check(digEv != null && recallEv != null && customEv != null
+                                    && digEv.missingPrior && recallEv.missingPrior
+                                    && customEv.missingPrior
+                                    && Double.isNaN(digEv.finalScore)
+                                    && Double.isNaN(recallEv.finalScore)
+                                    && Double.isNaN(customEv.finalScore),
+                            "S409 unknown/custom campfire options stay candidates without fake scores",
+                            "dig=" + (digEv == null ? "null" : digEv.finalScore)
+                                    + " recall=" + (recallEv == null ? "null" : recallEv.finalScore)
+                                    + " custom=" + (customEv == null ? "null" : customEv.finalScore));
+                    Probe.check(legacy != null && "升级".equals(legacy.choice)
+                                    && legacy.verdict == rSmith.verdict
+                                    && !legacy.basis.isEmpty() && !legacy.unknowns.isEmpty(),
+                            "S409 the legacy campfire RoomDecision adapter stays compatible",
+                            legacy == null ? "null" : legacy.choice + "/" + legacy.reason);
+
+                    spirepilot.venture.DecisionResult rRest =
+                            spirepilot.venture.CampfireEvaluator.evaluate(30, 80,
+                                    java.util.Arrays.asList(
+                                            spirepilot.venture.CandidateBuilder.campfireRest(true),
+                                            spirepilot.venture.CandidateBuilder.campfireSmith(true)),
+                                    combatDeck, 1);
+                    Probe.check(rRest.verdict == spirepilot.venture.VentureAdvisor.Verdict.PREFER
+                                    && "rest".equals(rRest.recommendedId)
+                                    && spirepilot.venture.CampfireEvaluator.restValue(30, 80) > 4.0,
+                            "S409 low HP makes rest outrank smith",
+                            "id=" + rRest.recommendedId + " reason=" + rRest.reason);
+                } catch (Throwable t) {
+                    Probe.check(false, "S409 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S410 2.0.28: complex Mod card upgrades remain unknown instead of being guessed", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    AbstractCard mod = new ProbeModCard();
+                    java.util.List<AbstractCard> modDeck =
+                            new java.util.ArrayList<AbstractCard>();
+                    modDeck.add(mod);
+                    java.util.List<spirepilot.venture.CampfireEvaluator.UpgradeTarget> modTargets =
+                            spirepilot.venture.CampfireEvaluator.upgradeTargets(modDeck, 1);
+                    spirepilot.venture.CampfireEvaluator.UpgradeTarget modTarget =
+                            modTargets.isEmpty() ? null : modTargets.get(0);
+                    Probe.check(modTargets.size() == 1 && modTarget != null
+                                    && !modTarget.known && Double.isNaN(modTarget.score)
+                                    && "ProbeModCard".equals(modTarget.cardId)
+                                    && modTarget.notes.contains("未评估"),
+                            "S410 a mod card upgrade is recorded but marked unknown",
+                            modTarget == null ? "no target"
+                                    : "known=" + modTarget.known + " score=" + modTarget.score
+                                    + " id=" + modTarget.cardId + " notes=" + modTarget.notes);
+
+                    spirepilot.venture.DecisionResult rModOnly =
+                            spirepilot.venture.CampfireEvaluator.evaluate(80, 80,
+                                    java.util.Arrays.asList(
+                                            spirepilot.venture.CandidateBuilder.campfireRest(true),
+                                            spirepilot.venture.CandidateBuilder.campfireSmith(true)),
+                                    modDeck, 1);
+                    spirepilot.venture.CandidateEvaluation modSmith =
+                            rModOnly.evaluationFor("smith");
+                    Probe.check(rModOnly.verdict == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE
+                                    && rModOnly.recommendedPayload == null
+                                    && rModOnly.unknowns.contains("ProbeModCard")
+                                    && modSmith != null && modSmith.missingPrior
+                                    && Double.isNaN(modSmith.finalScore),
+                            "S410 when only an unassessed Mod upgrade remains, advice refuses to guess",
+                            "verdict=" + rModOnly.verdict + " reason=" + rModOnly.reason
+                                    + " unknowns=" + rModOnly.unknowns);
+
+                    java.util.List<AbstractCard> mixed =
+                            new java.util.ArrayList<AbstractCard>();
+                    mixed.add(com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Strike_R"));
+                    mixed.add(new ProbeModCard());
+                    spirepilot.venture.DecisionResult rMixed =
+                            spirepilot.venture.CampfireEvaluator.evaluate(80, 80,
+                                    java.util.Arrays.asList(
+                                            spirepilot.venture.CandidateBuilder.campfireRest(true),
+                                            spirepilot.venture.CandidateBuilder.campfireSmith(true)),
+                                    mixed, 1);
+                    spirepilot.venture.CandidateEvaluation mixedSmith =
+                            rMixed.evaluationFor("smith");
+                    Probe.check(rMixed.verdict == spirepilot.venture.VentureAdvisor.Verdict.PREFER
+                                    && "smith".equals(rMixed.recommendedId)
+                                    && mixedSmith != null && mixedSmith.missingPrior
+                                    && rMixed.unknowns.contains("ProbeModCard")
+                                    && rMixed.confidence <= 85
+                                    && !rMixed.reason.isEmpty(),
+                            "S410 a known vanilla upgrade can still be chosen while noting unknown mod targets",
+                            "verdict=" + rMixed.verdict + " confidence=" + rMixed.confidence
+                                    + " reason=" + rMixed.reason + " unknowns=" + rMixed.unknowns);
+
+                    Probe.check(spirepilot.venture.CandidateBuilder.fromCampfireUI(null).isEmpty()
+                                    && spirepilot.venture.CandidateBuilder.campfireRest(true).describe()
+                                    .contains("REST"),
+                            "S410 campfire candidate collection handles empty input and exposes kinds",
+                            "");
+                } catch (Throwable t) {
+                    Probe.check(false, "S410 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S411 2.0.28: vanilla relic/potion knowledge reuses LootBook/PotionBook and leaves Mod items unknown", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    com.megacrit.cardcrawl.relics.AbstractRelic blood =
+                            new com.megacrit.cardcrawl.relics.BurningBlood();
+                    spirepilot.venture.RelicPotionKnowledge.Prior relicPrior =
+                            spirepilot.venture.RelicPotionKnowledge.relic(blood);
+                    int expectedRelicHp = spirepilot.search.LootBook.relicHp(blood.tier);
+                    Probe.check(relicPrior.known
+                                    && relicPrior.sourceHp == expectedRelicHp
+                                    && Math.abs(relicPrior.value
+                                    - expectedRelicHp * spirepilot.venture.RelicPotionKnowledge.HP_TO_UTILITY) < 1e-9
+                                    && spirepilot.venture.RelicPotionKnowledge.RELIC_SOURCE.equals(relicPrior.source)
+                                    && relicPrior.unknowns.contains("具体效果"),
+                            "S411 vanilla relic value comes from the existing LootBook tier, with uncertainty noted",
+                            "value=" + relicPrior.value + " hp=" + relicPrior.sourceHp
+                                    + " notes=" + relicPrior.notes);
+
+                    com.megacrit.cardcrawl.potions.AbstractPotion fire =
+                            new com.megacrit.cardcrawl.potions.FirePotion();
+                    com.megacrit.cardcrawl.potions.AbstractPotion fruit =
+                            new com.megacrit.cardcrawl.potions.FruitJuice();
+                    spirepilot.venture.RelicPotionKnowledge.Prior firePrior =
+                            spirepilot.venture.RelicPotionKnowledge.potion(fire);
+                    spirepilot.venture.RelicPotionKnowledge.Prior fruitPrior =
+                            spirepilot.venture.RelicPotionKnowledge.potion(fruit);
+                    Probe.check(firePrior.known && fruitPrior.known
+                                    && firePrior.sourceHp == spirepilot.search.PotionBook.STANDARD_HP
+                                    && fruitPrior.sourceHp == spirepilot.search.PotionBook.HIGH_HP
+                                    && fruitPrior.value > firePrior.value
+                                    && spirepilot.venture.RelicPotionKnowledge.POTION_SOURCE.equals(fruitPrior.source)
+                                    && fruitPrior.unknowns.contains("栏位"),
+                            "S411 vanilla potion tiers come from the existing PotionBook without a duplicate table",
+                            "fire=" + firePrior.sourceHp + "/" + firePrior.value
+                                    + " fruit=" + fruitPrior.sourceHp + "/" + fruitPrior.value);
+
+                    spirepilot.venture.RelicPotionKnowledge.Prior modRelic =
+                            spirepilot.venture.RelicPotionKnowledge.relic(new ProbeModRelic());
+                    spirepilot.venture.RelicPotionKnowledge.Prior modPotion =
+                            spirepilot.venture.RelicPotionKnowledge.potion(new ProbeModPotion());
+                    Probe.check(!modRelic.known && !modPotion.known
+                                    && Double.isNaN(modRelic.value) && Double.isNaN(modPotion.value)
+                                    && modRelic.unknowns.contains("遗物效果未评估")
+                                    && modPotion.unknowns.contains("药水效果未评估"),
+                            "S411 Mod relics and potions remain explicitly unknown instead of using vanilla tiers",
+                            "relic=" + modRelic.known + "/" + modRelic.value
+                                    + " potion=" + modPotion.known + "/" + modPotion.value);
+                } catch (Throwable t) {
+                    Probe.check(false, "S411 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S412 2.0.28: character prior resources stay scoped and optional", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    spirepilot.venture.CardPriorTable.resetForTest();
+                    spirepilot.venture.CardPriorTable red =
+                            spirepilot.venture.CardPriorTable.forClass(
+                                    com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass.IRONCLAD);
+                    spirepilot.venture.CardPriorTable silent =
+                            spirepilot.venture.CardPriorTable.forClass(
+                                    com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass.THE_SILENT);
+                    spirepilot.venture.CardPriorTable defect =
+                            spirepilot.venture.CardPriorTable.forClass(
+                                    com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass.DEFECT);
+                    spirepilot.venture.CardPriorTable watcher =
+                            spirepilot.venture.CardPriorTable.forClass(
+                                    com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass.WATCHER);
+                    Probe.check(red.resolvedCount() == 72
+                                    && silent.resolvedCount() == 0
+                                    && defect.resolvedCount() == 0
+                                    && watcher.resolvedCount() == 0,
+                            "S412 each character is scoped to its own prior resource",
+                            "red=" + red.resolvedCount() + " silent=" + silent.resolvedCount()
+                                    + " defect=" + defect.resolvedCount()
+                                    + " watcher=" + watcher.resolvedCount());
+                    Probe.check(spirepilot.venture.CardPriorTable.forPlayer(null) == red
+                                    && spirepilot.venture.CardPriorTable.forPlayer(null).resolvedCount() == 72,
+                            "S412 a null player keeps the Ironclad default without cross-character fallback",
+                            "count=" + spirepilot.venture.CardPriorTable.forPlayer(null).resolvedCount());
+                } catch (Throwable t) {
+                    Probe.check(false, "S412 ran without throwing", String.valueOf(t));
+                } finally {
+                    spirepilot.venture.CardPriorTable.resetForTest();
+                }
+            }
+        });
+
+        Probe.core("S413 2.0.28: Smith grid keeps the engine-derived upgrade target hint", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    java.util.List<AbstractCard> deck = new java.util.ArrayList<AbstractCard>();
+                    deck.add(com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Strike_R"));
+                    deck.add(com.megacrit.cardcrawl.helpers.CardLibrary.getCopy("Defend_R"));
+                    spirepilot.venture.CampfireEvaluator.UpgradeTarget best =
+                            spirepilot.venture.CampfireEvaluator.bestKnownTarget(deck, 1);
+                    String hint = spirepilot.venture.CampfireEvaluator.upgradeHint(deck, 1);
+                    Probe.check(best != null && hint.contains("优先升级")
+                                    && hint.contains(best.label)
+                                    && hint.contains("升级收益"),
+                            "S413 Smith grid hint names the best engine-derived upgrade target",
+                            "best=" + (best == null ? "null" : best.label) + " hint=" + hint);
+                    java.util.List<AbstractCard> modOnly =
+                            new java.util.ArrayList<AbstractCard>();
+                    modOnly.add(new ProbeModCard());
+                    String modHint = spirepilot.venture.CampfireEvaluator.upgradeHint(modOnly, 1);
+                    Probe.check(modHint.contains("暂无可可靠评估")
+                                    && modHint.contains("ProbeModCard"),
+                            "S413 a Mod-only Smith grid warns instead of guessing a target",
+                            modHint);
+                    java.util.List<AbstractCard> mixed =
+                            new java.util.ArrayList<AbstractCard>(deck);
+                    mixed.add(new ProbeModCard());
+                    String mixedHint = spirepilot.venture.CampfireEvaluator.upgradeHint(mixed, 1);
+                    Probe.check(mixedHint.contains("优先升级") && mixedHint.contains(best.label)
+                                    && mixedHint.contains("另有未评估目标")
+                                    && mixedHint.contains("ProbeModCard"),
+                            "S413 mixed Smith grid names the known target and the unassessed Mod target",
+                            mixedHint);
+                } catch (Throwable t) {
+                    Probe.check(false, "S413 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
         Probe.core("S403 2.0.27: auto-start setting persists and the settings modal isolates clicks", new Runnable(){
             @Override
             public void run() {
@@ -29770,6 +30518,36 @@ private static void s78Write(File file, String text, long modified) {
                 return Double.valueOf(0.0d);
             }
             return null;
+        }
+    }
+
+    /** Synthetic Mod relic/potion for Phase 2B gates: subclass package is outside vanilla packages. */
+    private static final class ProbeModRelic
+            extends com.megacrit.cardcrawl.relics.BurningBlood {
+        ProbeModRelic() {
+            super();
+        }
+    }
+
+    private static final class ProbeModPotion
+            extends com.megacrit.cardcrawl.potions.FirePotion {
+        ProbeModPotion() {
+            super();
+        }
+    }
+
+    /** Synthetic mod card for Phase 3 campfire gates: subclass package is not base-game cards. */
+    private static final class ProbeModCard
+            extends com.megacrit.cardcrawl.cards.red.Strike_Red {
+        ProbeModCard() {
+            super();
+            this.name = "Mod测试卡";
+            this.cardID = "ProbeModCard";
+        }
+
+        @Override
+        public AbstractCard makeCopy() {
+            return new ProbeModCard();
         }
     }
 }

@@ -1,0 +1,544 @@
+{
+  "schemaVersion": 1,
+  "dataset": "spire-pilot-card-priors",
+  "character": "IRONCLAD",
+  "characterName": "铁甲战士",
+  "source": {
+    "type": "user_provided_tier_list_images",
+    "description": "图片中的卡牌分级与评分；评分仅作为先验数据，不代表最终抓牌评分或实际抓牌概率。",
+    "scoreMeaning": "priorScore",
+    "warning": "全部 cardId 已与游戏本体 CardLibrary/卡牌类内部 ID 核对；盛怒已核对为 Seeing Red；中文显示名以游戏本地化当前文本为准。"
+  },
+  "tiers": {
+    "S": {
+      "minInclusive": 2.0,
+      "label": "顶级核心"
+    },
+    "A": {
+      "minInclusive": 1.0,
+      "maxExclusive": 2.0,
+      "label": "强力"
+    },
+    "B": {
+      "minInclusive": 0.5,
+      "maxExclusive": 1.0,
+      "label": "优秀"
+    },
+    "C": {
+      "minInclusive": 0.2,
+      "maxExclusive": 0.5,
+      "label": "可用"
+    },
+    "D": {
+      "minInclusive": 0.0,
+      "maxExclusive": 0.2,
+      "label": "边际"
+    }
+  },
+  "cards": [
+    {
+      "cardId": "Offering",
+      "nameZh": "祭品",
+      "nameEn": "Offering",
+      "tier": "S",
+      "priorScore": 3.36
+    },
+    {
+      "cardId": "Shockwave",
+      "nameZh": "震荡波",
+      "nameEn": "Shockwave",
+      "tier": "S",
+      "priorScore": 2.77
+    },
+    {
+      "cardId": "Feel No Pain",
+      "nameZh": "无惧疼痛",
+      "nameEn": "Feel No Pain",
+      "tier": "S",
+      "priorScore": 2.51
+    },
+    {
+      "cardId": "Reaper",
+      "nameZh": "死亡收割",
+      "nameEn": "Reaper",
+      "tier": "S",
+      "priorScore": 2.43
+    },
+    {
+      "cardId": "Second Wind",
+      "nameZh": "重振精神",
+      "nameEn": "Second Wind",
+      "tier": "S",
+      "priorScore": 2.4
+    },
+    {
+      "cardId": "Dark Embrace",
+      "nameZh": "黑暗之拥",
+      "nameEn": "Dark Embrace",
+      "tier": "S",
+      "priorScore": 2.05
+    },
+    {
+      "cardId": "Battle Trance",
+      "nameZh": "战斗专注",
+      "nameEn": "Battle Trance",
+      "tier": "S",
+      "priorScore": 2.04
+    },
+    {
+      "cardId": "Fiend Fire",
+      "nameZh": "恶魔之焰",
+      "nameEn": "Fiend Fire",
+      "tier": "A",
+      "priorScore": 1.85
+    },
+    {
+      "cardId": "Corruption",
+      "nameZh": "腐化",
+      "nameEn": "Corruption",
+      "tier": "A",
+      "priorScore": 1.72
+    },
+    {
+      "cardId": "Impervious",
+      "nameZh": "岿然不动",
+      "nameEn": "Impervious",
+      "tier": "A",
+      "priorScore": 1.38
+    },
+    {
+      "cardId": "Burning Pact",
+      "nameZh": "燃烧契约",
+      "nameEn": "Burning Pact",
+      "tier": "A",
+      "priorScore": 1.34
+    },
+    {
+      "cardId": "Power Through",
+      "nameZh": "硬撑",
+      "nameEn": "Power Through",
+      "tier": "A",
+      "priorScore": 1.02
+    },
+    {
+      "cardId": "Pommel Strike",
+      "nameZh": "剑柄打击",
+      "nameEn": "Pommel Strike",
+      "tier": "B",
+      "priorScore": 0.93
+    },
+    {
+      "cardId": "Feed",
+      "nameZh": "狂宴",
+      "nameEn": "Feed",
+      "tier": "B",
+      "priorScore": 0.91
+    },
+    {
+      "cardId": "Spot Weakness",
+      "nameZh": "观察弱点",
+      "nameEn": "Spot Weakness",
+      "tier": "B",
+      "priorScore": 0.86
+    },
+    {
+      "cardId": "Shrug It Off",
+      "nameZh": "耸肩无视",
+      "nameEn": "Shrug It Off",
+      "tier": "B",
+      "priorScore": 0.73
+    },
+    {
+      "cardId": "Uppercut",
+      "nameZh": "上勾拳",
+      "nameEn": "Uppercut",
+      "tier": "B",
+      "priorScore": 0.67
+    },
+    {
+      "cardId": "Carnage",
+      "nameZh": "残杀",
+      "nameEn": "Carnage",
+      "tier": "B",
+      "priorScore": 0.64
+    },
+    {
+      "cardId": "Evolve",
+      "nameZh": "进化",
+      "nameEn": "Evolve",
+      "tier": "B",
+      "priorScore": 0.6
+    },
+    {
+      "cardId": "Bloodletting",
+      "nameZh": "放血",
+      "nameEn": "Bloodletting",
+      "tier": "B",
+      "priorScore": 0.59
+    },
+    {
+      "cardId": "Blood for Blood",
+      "nameZh": "以血还血",
+      "nameEn": "Blood for Blood",
+      "tier": "B",
+      "priorScore": 0.56
+    },
+    {
+      "cardId": "Disarm",
+      "nameZh": "缴械",
+      "nameEn": "Disarm",
+      "tier": "B",
+      "priorScore": 0.53
+    },
+    {
+      "cardId": "Immolate",
+      "nameZh": "燔祭",
+      "nameEn": "Immolate",
+      "tier": "B",
+      "priorScore": 0.53
+    },
+    {
+      "cardId": "Sever Soul",
+      "nameZh": "断魂斩",
+      "nameEn": "Sever Soul",
+      "tier": "B",
+      "priorScore": 0.51
+    },
+    {
+      "cardId": "Headbutt",
+      "nameZh": "头槌",
+      "nameEn": "Headbutt",
+      "tier": "C",
+      "priorScore": 0.49
+    },
+    {
+      "cardId": "Exhume",
+      "nameZh": "发掘",
+      "nameEn": "Exhume",
+      "tier": "C",
+      "priorScore": 0.44
+    },
+    {
+      "cardId": "Barricade",
+      "nameZh": "壁垒",
+      "nameEn": "Barricade",
+      "tier": "C",
+      "priorScore": 0.39
+    },
+    {
+      "cardId": "Inflame",
+      "nameZh": "燃烧",
+      "nameEn": "Inflame",
+      "tier": "C",
+      "priorScore": 0.38
+    },
+    {
+      "cardId": "Seeing Red",
+      "nameZh": "盛怒",
+      "nameEn": "Seeing Red",
+      "tier": "C",
+      "priorScore": 0.36
+    },
+    {
+      "cardId": "Reckless Charge",
+      "nameZh": "无谋冲锋",
+      "nameEn": "Reckless Charge",
+      "tier": "C",
+      "priorScore": 0.33
+    },
+    {
+      "cardId": "Demon Form",
+      "nameZh": "恶魔形态",
+      "nameEn": "Demon Form",
+      "tier": "C",
+      "priorScore": 0.31
+    },
+    {
+      "cardId": "Intimidate",
+      "nameZh": "威吓",
+      "nameEn": "Intimidate",
+      "tier": "C",
+      "priorScore": 0.31
+    },
+    {
+      "cardId": "Anger",
+      "nameZh": "愤怒",
+      "nameEn": "Anger",
+      "tier": "C",
+      "priorScore": 0.29
+    },
+    {
+      "cardId": "Metallicize",
+      "nameZh": "金属化",
+      "nameEn": "Metallicize",
+      "tier": "C",
+      "priorScore": 0.29
+    },
+    {
+      "cardId": "Body Slam",
+      "nameZh": "全身撞击",
+      "nameEn": "Body Slam",
+      "tier": "C",
+      "priorScore": 0.29
+    },
+    {
+      "cardId": "Bludgeon",
+      "nameZh": "重锤",
+      "nameEn": "Bludgeon",
+      "tier": "C",
+      "priorScore": 0.28
+    },
+    {
+      "cardId": "Brutality",
+      "nameZh": "残暴",
+      "nameEn": "Brutality",
+      "tier": "C",
+      "priorScore": 0.26
+    },
+    {
+      "cardId": "Dropkick",
+      "nameZh": "飞身踢",
+      "nameEn": "Dropkick",
+      "tier": "C",
+      "priorScore": 0.26
+    },
+    {
+      "cardId": "Flame Barrier",
+      "nameZh": "火焰屏障",
+      "nameEn": "Flame Barrier",
+      "tier": "C",
+      "priorScore": 0.26
+    },
+    {
+      "cardId": "Fire Breathing",
+      "nameZh": "火焰吐息",
+      "nameEn": "Fire Breathing",
+      "tier": "C",
+      "priorScore": 0.26
+    },
+    {
+      "cardId": "Havoc",
+      "nameZh": "破灭",
+      "nameEn": "Havoc",
+      "tier": "C",
+      "priorScore": 0.24
+    },
+    {
+      "cardId": "Rage",
+      "nameZh": "狂怒",
+      "nameEn": "Rage",
+      "tier": "C",
+      "priorScore": 0.21
+    },
+    {
+      "cardId": "Whirlwind",
+      "nameZh": "旋风斩",
+      "nameEn": "Whirlwind",
+      "tier": "D",
+      "priorScore": 0.19
+    },
+    {
+      "cardId": "Hemokinesis",
+      "nameZh": "御血术",
+      "nameEn": "Hemokinesis",
+      "tier": "D",
+      "priorScore": 0.17
+    },
+    {
+      "cardId": "Sentinel",
+      "nameZh": "哨卫",
+      "nameEn": "Sentinel",
+      "tier": "D",
+      "priorScore": 0.16
+    },
+    {
+      "cardId": "True Grit",
+      "nameZh": "坚毅",
+      "nameEn": "True Grit",
+      "tier": "D",
+      "priorScore": 0.15
+    },
+    {
+      "cardId": "Pummel",
+      "nameZh": "连续拳",
+      "nameEn": "Pummel",
+      "tier": "D",
+      "priorScore": 0.14
+    },
+    {
+      "cardId": "Juggernaut",
+      "nameZh": "势不可当",
+      "nameEn": "Juggernaut",
+      "tier": "D",
+      "priorScore": 0.13
+    },
+    {
+      "cardId": "Warcry",
+      "nameZh": "战吼",
+      "nameEn": "Warcry",
+      "tier": "D",
+      "priorScore": 0.12
+    },
+    {
+      "cardId": "Infernal Blade",
+      "nameZh": "地狱之刃",
+      "nameEn": "Infernal Blade",
+      "tier": "D",
+      "priorScore": 0.12
+    },
+    {
+      "cardId": "Ghostly Armor",
+      "nameZh": "幽灵铠甲",
+      "nameEn": "Ghostly Armor",
+      "tier": "D",
+      "priorScore": 0.12
+    },
+    {
+      "cardId": "Entrench",
+      "nameZh": "巩固",
+      "nameEn": "Entrench",
+      "tier": "D",
+      "priorScore": 0.1
+    },
+    {
+      "cardId": "Rampage",
+      "nameZh": "暴走",
+      "nameEn": "Rampage",
+      "tier": "D",
+      "priorScore": 0.08
+    },
+    {
+      "cardId": "Armaments",
+      "nameZh": "武装",
+      "nameEn": "Armaments",
+      "tier": "D",
+      "priorScore": 0.07
+    },
+    {
+      "cardId": "Limit Break",
+      "nameZh": "突破极限",
+      "nameEn": "Limit Break",
+      "tier": "D",
+      "priorScore": 0.07
+    },
+    {
+      "cardId": "Clothesline",
+      "nameZh": "金刚臂",
+      "nameEn": "Clothesline",
+      "tier": "D",
+      "priorScore": 0.07
+    },
+    {
+      "cardId": "Twin Strike",
+      "nameZh": "双重打击",
+      "nameEn": "Twin Strike",
+      "tier": "D",
+      "priorScore": 0.07
+    },
+    {
+      "cardId": "Berserk",
+      "nameZh": "狂暴",
+      "nameEn": "Berserk",
+      "tier": "D",
+      "priorScore": 0.06
+    },
+    {
+      "cardId": "Combust",
+      "nameZh": "自燃",
+      "nameEn": "Combust",
+      "tier": "D",
+      "priorScore": 0.04
+    },
+    {
+      "cardId": "Double Tap",
+      "nameZh": "双发",
+      "nameEn": "Double Tap",
+      "tier": "D",
+      "priorScore": 0.03
+    },
+    {
+      "cardId": "Iron Wave",
+      "nameZh": "铁斩波",
+      "nameEn": "Iron Wave",
+      "tier": "D",
+      "priorScore": 0.03
+    },
+    {
+      "cardId": "Wild Strike",
+      "nameZh": "狂野打击",
+      "nameEn": "Wild Strike",
+      "tier": "D",
+      "priorScore": 0.02
+    },
+    {
+      "cardId": "Thunderclap",
+      "nameZh": "闪电霹雳",
+      "nameEn": "Thunderclap",
+      "tier": "D",
+      "priorScore": 0.02
+    },
+    {
+      "cardId": "Cleave",
+      "nameZh": "顺劈斩",
+      "nameEn": "Cleave",
+      "tier": "D",
+      "priorScore": 0.02
+    },
+    {
+      "cardId": "Rupture",
+      "nameZh": "撕裂",
+      "nameEn": "Rupture",
+      "tier": "D",
+      "priorScore": 0.01
+    },
+    {
+      "cardId": "Flex",
+      "nameZh": "活动肌肉",
+      "nameEn": "Flex",
+      "tier": "D",
+      "priorScore": 0.01
+    },
+    {
+      "cardId": "Clash",
+      "nameZh": "交锋",
+      "nameEn": "Clash",
+      "tier": "D",
+      "priorScore": 0.01
+    },
+    {
+      "cardId": "Sword Boomerang",
+      "nameZh": "飞剑回旋镖",
+      "nameEn": "Sword Boomerang",
+      "tier": "D",
+      "priorScore": 0.01
+    },
+    {
+      "cardId": "Heavy Blade",
+      "nameZh": "重刃",
+      "nameEn": "Heavy Blade",
+      "tier": "D",
+      "priorScore": 0.01
+    },
+    {
+      "cardId": "Perfected Strike",
+      "nameZh": "完美打击",
+      "nameEn": "Perfected Strike",
+      "tier": "D",
+      "priorScore": 0.01
+    },
+    {
+      "cardId": "Dual Wield",
+      "nameZh": "双持",
+      "nameEn": "Dual Wield",
+      "tier": "D",
+      "priorScore": 0.0
+    },
+    {
+      "cardId": "Searing Blow",
+      "nameZh": "灼热攻击",
+      "nameEn": "Searing Blow",
+      "tier": "D",
+      "priorScore": 0.0
+    }
+  ]
+}
