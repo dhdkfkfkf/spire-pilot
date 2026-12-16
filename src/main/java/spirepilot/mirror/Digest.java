@@ -88,6 +88,15 @@ public final class Digest {
         FengyunStatics.sync();
         StringBuilder sb = new StringBuilder(256);
         try {
+            // Death is terminal. The exact turn counter, hand/discard split and monster intent after
+            // a lethal hit are engine bookkeeping, not a position the player can act from; different
+            // mods stop their death paths at slightly different points (Shion/KamiShion are one).
+            // Keep the digest deliberately coarse here so a dead plan is compared as a dead plan,
+            // not rejected for the shape of its corpse.
+            com.megacrit.cardcrawl.characters.AbstractPlayer terminal = AbstractDungeon.player;
+            if (terminal != null && (terminal.isDead || terminal.currentHealth <= 0)) {
+                return "|dead";
+            }
             GameActionManager gam = AbstractDungeon.actionManager;
             sb.append("t=").append(GameActionManager.turn);
             if (gam != null) {
@@ -140,6 +149,12 @@ public final class Digest {
                 Integer szPending = SongZangRenBridge.pendingDepth();
                 if (szPending != null) {
                     sb.append(" sz=").append(szPending.intValue());
+                }
+                // VUPShionMod (紫音): the player's fin-funnel levels and the static char-panel
+                // counters decide damage/block/triggers without living in powers or piles.
+                String shion = ShionBridge.digest();
+                if (!shion.isEmpty()) {
+                    sb.append(" sh=").append(shion);
                 }
                 sb.append(" H=").append(pile(p.hand));
                 // 2.0.13: the execution profile annotates temporary cost on the HAND only; see

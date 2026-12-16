@@ -5784,6 +5784,15 @@ public final class Gameplay {
                         + " -> " + FernWand.charge() + " damage=" + damage);
                 return true;
             }
+            if (action.isRelicClick()) {
+                if (!spirepilot.mirror.ShionBridge.clickRelic(action.cardId)) {
+                    Gameplay.fail("遗物右键现在不能用（充能或战斗状态变了）");
+                    return false;
+                }
+                lastActionAtMs = now();
+                Log.info("step relic: " + action.label);
+                return true;
+            }
             if (action.isFuse()) {
                 // 字修: the same bridge the sandbox uses, so the live fight consumes/resolves
                 // exactly what the plan simulated. A multi-result set ends on the mod's chooser;
@@ -6471,6 +6480,16 @@ public final class Gameplay {
             if (pending != null) {
                 return;
             }
+            // A custom/mod screen that is not one of the engine's selection kinds cannot be
+            // answered by guessing. Treat it as the existing manual fallback: stop the autopilot
+            // and leave the screen to the player. This covers ShionMod's tutorial/combine screens
+            // and any other content mod that opens its own UI at a decision point.
+            if (unknownCombatScreenUp()) {
+                if (autopilot) {
+                    Gameplay.stopAutopilot("检测到未建模的自定义界面；自动出牌已停下，请你手动处理这一屏，处理完点「自动」继续");
+                }
+                return;
+            }
             boolean open = Driver.isAwaitingSelection()
                     || Driver.selectionKind() == Driver.SelectionKind.REWARD;
             if (!open) {
@@ -7104,6 +7123,41 @@ public final class Gameplay {
     }
 
     /** Harness hook for the settle predicate (P2-2f): limbo must count as "not settled". */
+    public static boolean unknownCombatScreenUpForTest() {
+        return unknownCombatScreenUp();
+    }
+
+    /**
+     * True when a screen the engine's action reader does not understand owns the combat frame.
+     * Vanilla pickers/rewards keep their normal paths; a custom/mod screen is left to the player
+     * instead of being treated as "no legal actions" or answered by a heuristic.
+     */
+    private static boolean unknownCombatScreenUp() {
+        try {
+            if (!AbstractDungeon.isScreenUp || !Gameplay.inRoomCombat() || pauseMenuUp()) {
+                return false;
+            }
+            AbstractDungeon.CurrentScreen screen = AbstractDungeon.screen;
+            if (screen == null) {
+                return false;
+            }
+            switch (screen) {
+                case NONE:
+                case NO_INTERACT:
+                case FTUE:
+                case BOSS_REWARD:
+                case GRID:
+                case CARD_REWARD:
+                case HAND_SELECT:
+                    return false;
+                default:
+                    return true;
+            }
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     public static boolean engineSettledForTest() {
         return engineSettled();
     }

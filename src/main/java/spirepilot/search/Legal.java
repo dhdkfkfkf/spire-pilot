@@ -143,6 +143,11 @@ public final class Legal {
             if (FernWand.canUse()) {
                 out.add(Action.wand(FernWand.label()));
             }
+            java.util.List<String[]> shionRelics =
+                    spirepilot.mirror.ShionBridge.clickableRelics();
+            for (int i = 0; i < shionRelics.size(); i++) {
+                out.add(Action.relicClick(shionRelics.get(i)[0], shionRelics.get(i)[1]));
+            }
             addZixiuActions(out, hand);
             out.add(Action.endTurn());
         } catch (Throwable t) {
@@ -503,6 +508,13 @@ public final class Legal {
             }
             return Driver.drain();
         }
+        if (a.isRelicClick()) {
+            if (!spirepilot.mirror.ShionBridge.clickRelic(a.cardId)) {
+                throw new ReplayException("the line cannot be replayed: " + describe(a)
+                        + " -- the ShionMod relic right-click is no longer available");
+            }
+            return Driver.drain();
+        }
         if (a.isFuse()) {
             // The bridge consumes the materials and either writes the word synchronously or opens
             // the mod's chooser (which drain reports as a waiting selection, answered next step).
@@ -663,7 +675,7 @@ public final class Legal {
         if (a.isEndTurn()) {
             return "结束回合";
         }
-        if (a.isNoble() || a.isWand() || a.isFuse() || a.isSplit()) {
+        if (a.isNoble() || a.isWand() || a.isRelicClick() || a.isFuse() || a.isSplit()) {
             return a.label;
         }
         if (a.cardName != null && !a.cardName.isEmpty()) {

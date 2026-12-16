@@ -243,6 +243,23 @@ public final class Statics {
             {"theHexaghost.GhostflameHelper", "activeGhostFlame"},
             // Downfall / Slimebound: last spawned slime orb referenced by cards.
             {"slimebound.SlimeboundMod", "mostRecentSlime"},
+            // VUPShionMod (紫音/ShionMod): combat panels keep per-fight counters/charges as objects
+            // in a static manager, and the mod's combat actions mutate them directly. Left shared,
+            // simulated charges/clicks leak into the live panel (the next real card then triggers
+            // extra fin-funnel effects), so each world gets its own deep copy.
+            {"VUPShionMod.patches.CharPanelPatches", "charPanelManager"},
+            // VUPShionMod prayer state (Liyezhu/Sleynta): the active prayer list and turn timers are
+            // static lists read on turn/end-of-turn; a simulated tick must not alter the live list.
+            {"VUPShionMod.patches.AbstractPrayerPatches", "prayers"},
+            {"VUPShionMod.patches.AbstractPrayerPatches", "turns"},
+            // VUPShionMod stance cards selected for the next turn (EisluRen).
+            {"VUPShionMod.stances.LightArmorStance", "cardsToPlay"},
+            {"VUPShionMod.stances.RuinGuardianStance", "cardsToPlay"},
+            // VUPShionMod stat bookkeeping written by card hooks. The scalars are mirrored by the
+            // generic sweep; this list is a static object and must travel per world as well.
+            {"VUPShionMod.patches.GameStatsPatch", "returnToHandList"},
+            // VUPShionMod presentation effects queued by actions during a sandbox play.
+            {"VUPShionMod.util.ShionModPanel", "effectsQueue"},
             // Downfall / Hermit: the action caches the player on a static; without ownership a
             // sandbox action leaves the live static pointing at the clone.
             {"hermit.actions.LoneWolfAction", "p"},

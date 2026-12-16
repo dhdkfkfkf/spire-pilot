@@ -12242,6 +12242,374 @@ public final class Probe {
             }
         });
 
+        Probe.core("S415 VUPShionMod: combat panels/fin funnels/prayer state stay per-world", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    if (spirepilot.mirror.ModStatics.resolve(
+                            "VUPShionMod.patches.CharPanelPatches") == null) {
+                        Probe.check(true, "VUPShionMod is not enabled (skipped)",
+                                "run with -Mods stslib,VUPShionMod");
+                        return;
+                    }
+                    java.util.List<String> keys = spirepilot.mirror.Statics.mirrorKeys();
+                    Probe.check(keys.contains("VUPShionMod.patches.CharPanelPatches#charPanelManager")
+                                    && keys.contains("VUPShionMod.patches.AbstractPrayerPatches#prayers")
+                                    && keys.contains("VUPShionMod.patches.AbstractPrayerPatches#turns")
+                                    && keys.contains("VUPShionMod.stances.LightArmorStance#cardsToPlay")
+                                    && keys.contains("VUPShionMod.stances.RuinGuardianStance#cardsToPlay"),
+                            "S415 ShionMod panel/prayer/stance containers are in the mirror",
+                            "keys=" + keys.contains("VUPShionMod.patches.CharPanelPatches#charPanelManager"));
+                    Object shionEnum = Class.forName("VUPShionMod.patches.AbstractPlayerEnum")
+                            .getField("VUP_Shion").get(null);
+                    com.megacrit.cardcrawl.characters.AbstractPlayer template =
+                            Synthetic.newPlayer("VUPShionMod.character.Shion", "ModProbe",
+                                    (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass)
+                                            shionEnum);
+                    java.util.List<String> deck = new java.util.ArrayList<String>();
+                    for (String id : template.getStartingDeck()) {
+                        if (com.megacrit.cardcrawl.helpers.CardLibrary.getCard(id) != null) {
+                            deck.add(id);
+                        }
+                    }
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9415L;
+                    spec.maxHealth = template.maxHealth > 0 ? template.maxHealth : 70;
+                    spec.ascension = 0;
+                    spec.playerClass = "VUPShionMod.character.Shion";
+                    spec.playerClassEnum =
+                            (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass) shionEnum;
+                    spec.deck = deck.toArray(new String[0]);
+                    spec.keepStartingRelics = true;
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+
+                    Class<?> panelPatches = Class.forName("VUPShionMod.patches.CharPanelPatches");
+                    java.lang.reflect.Field managerF = panelPatches.getField("charPanelManager");
+                    Object liveManager = managerF.get(null);
+                    Class<?> managerCls = Class.forName(
+                            "VUPShionMod.ui.CharPanel.CharPanelManager");
+                    java.lang.reflect.Field mapF = managerCls.getDeclaredField("panelMap");
+                    mapF.setAccessible(true);
+                    Object liveMap = mapF.get(liveManager);
+                    Object livePanel = null;
+                    for (Object v : ((java.util.Map<?, ?>) liveMap).values()) {
+                        if (v != null && "FinFunnelCharge".equals(
+                                v.getClass().getSimpleName())) {
+                            livePanel = v;
+                        }
+                    }
+                    java.lang.reflect.Field countF = livePanel == null ? null
+                            : livePanel.getClass().getDeclaredField("count");
+                    if (countF != null) {
+                        countF.setAccessible(true);
+                    }
+                    int liveCountBefore = countF == null ? -1 : countF.getInt(livePanel);
+                    String digestBefore = spirepilot.mirror.ShionBridge.digest();
+                    Probe.check(livePanel != null
+                                    && digestBefore.contains("FinFunnelCharge"),
+                            "S415 ShionMod char-panel state is visible to the bridge/digest",
+                            "panel=" + (livePanel == null ? "null"
+                                    : livePanel.getClass().getSimpleName())
+                                    + " count=" + liveCountBefore + " digest=" + digestBefore);
+
+                    java.lang.reflect.Field addFields = Class.forName(
+                            "VUPShionMod.patches.AbstractPlayerPatches$AddFields")
+                            .getField("finFunnelManager");
+                    java.lang.reflect.Method spireGet = Class.forName(
+                            "com.evacipated.cardcrawl.modthespire.lib.SpireField")
+                            .getMethod("get", Object.class);
+                    Object liveFunnelMgr = spireGet.invoke(addFields.get(null),
+                            AbstractDungeon.player);
+
+                    World w = World.captureLive();
+                    boolean installed = false;
+                    int sandboxCount = -1;
+                    boolean managerSeparate = false;
+                    boolean funnelSeparate = false;
+                    boolean digestChanged = false;
+                    try {
+                        w.install();
+                        installed = true;
+                        Driver.begin();
+                        Object sandboxManager = managerF.get(null);
+                        managerSeparate = sandboxManager != liveManager;
+                        Object sandboxPanel = null;
+                        for (Object v : ((java.util.Map<?, ?>) mapF.get(sandboxManager)).values()) {
+                            if (v != null && "FinFunnelCharge".equals(
+                                    v.getClass().getSimpleName())) {
+                                sandboxPanel = v;
+                            }
+                        }
+                        Object sandboxFunnelMgr = spireGet.invoke(addFields.get(null),
+                                AbstractDungeon.player);
+                        funnelSeparate = sandboxFunnelMgr != liveFunnelMgr;
+                        if (sandboxPanel != null) {
+                            java.lang.reflect.Method addCharge = sandboxPanel.getClass()
+                                    .getMethod("addCharge", int.class);
+                            addCharge.invoke(sandboxPanel, Integer.valueOf(3));
+                            sandboxCount = countF.getInt(sandboxPanel);
+                        }
+                        digestChanged = !digestBefore.equals(
+                                spirepilot.mirror.ShionBridge.digest());
+                        Probe.check(managerSeparate && funnelSeparate,
+                                "S415 the sandbox owns its own ShionMod panel manager and fin funnels",
+                                "managerSeparate=" + managerSeparate
+                                        + " funnelSeparate=" + funnelSeparate);
+                        Probe.check(sandboxPanel != null && sandboxPanel != livePanel
+                                        && sandboxCount == liveCountBefore + 3,
+                                "S415 sandbox fin-funnel charge stays in the sandbox copy",
+                                "liveBefore=" + liveCountBefore + " sandbox=" + sandboxCount);
+                        Probe.check(digestChanged,
+                                "S415 ShionMod panel state enters the transposition digest",
+                                "before=" + digestBefore + " sandbox="
+                                        + spirepilot.mirror.ShionBridge.digest());
+                    } finally {
+                        if (installed) {
+                            try {
+                                w.uninstall();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                    int liveCountAfter = countF == null ? -1 : countF.getInt(livePanel);
+                    String digestAfter = spirepilot.mirror.ShionBridge.digest();
+                    Probe.check(managerF.get(null) == liveManager
+                                    && liveCountAfter == liveCountBefore
+                                    && digestAfter.equals(digestBefore),
+                            "S415 uninstall restores the live ShionMod panel manager and charge",
+                            "count " + liveCountBefore + " -> " + liveCountAfter
+                                    + " digestSame=" + digestAfter.equals(digestBefore));
+                } catch (Throwable t) {
+                    Probe.check(false, "S415 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { AbstractDungeon.closeCurrentScreen(); } catch (Throwable ignored) {}
+                    try { Gameplay.reset(); } catch (Throwable ignored) {}
+                    try { Driver.end(); } catch (Throwable ignored) {}
+                    try { World.forceRestore(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+
+        Probe.core("S416 VUPShionMod: clickable starter relic enters the action space and stays sandboxed", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    if (spirepilot.mirror.ModStatics.resolve(
+                            "VUPShionMod.patches.CharPanelPatches") == null) {
+                        Probe.check(true, "VUPShionMod is not enabled (skipped)",
+                                "run with -Mods stslib,VUPShionMod");
+                        return;
+                    }
+                    Object shionEnum = Class.forName("VUPShionMod.patches.AbstractPlayerEnum")
+                            .getField("VUP_Shion").get(null);
+                    com.megacrit.cardcrawl.characters.AbstractPlayer template =
+                            Synthetic.newPlayer("VUPShionMod.character.Shion", "ModProbe",
+                                    (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass)
+                                            shionEnum);
+                    java.util.List<String> deck = new java.util.ArrayList<String>();
+                    for (String id : template.getStartingDeck()) {
+                        if (com.megacrit.cardcrawl.helpers.CardLibrary.getCard(id) != null) {
+                            deck.add(id);
+                        }
+                    }
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9416L;
+                    spec.maxHealth = template.maxHealth > 0 ? template.maxHealth : 70;
+                    spec.ascension = 0;
+                    spec.playerClass = "VUPShionMod.character.Shion";
+                    spec.playerClassEnum =
+                            (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass) shionEnum;
+                    spec.deck = deck.toArray(new String[0]);
+                    spec.keepStartingRelics = true;
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+
+                    com.megacrit.cardcrawl.relics.AbstractRelic aria = null;
+                    for (com.megacrit.cardcrawl.relics.AbstractRelic r
+                            : AbstractDungeon.player.relics) {
+                        if (r != null && r.getClass().getName().endsWith(
+                                ".relics.Shion.DimensionSplitterAria")) {
+                            aria = r;
+                            break;
+                        }
+                    }
+                    Probe.check(aria != null, "S416 Shion starts with DimensionSplitterAria", "");
+                    if (aria == null) {
+                        return;
+                    }
+                    aria.counter = 4;
+                    java.util.List<String[]> clickable =
+                            spirepilot.mirror.ShionBridge.clickableRelics();
+                    boolean offers = false;
+                    for (int i = 0; i < clickable.size(); i++) {
+                        if (aria.relicId.equals(clickable.get(i)[1])) {
+                            offers = true;
+                        }
+                    }
+                    Action relicAction = null;
+                    java.util.List<Action> legal = Legal.actions();
+                    for (int i = 0; i < legal.size(); i++) {
+                        Action a = legal.get(i);
+                        if (a.isRelicClick() && aria.relicId.equals(a.cardId)) {
+                            relicAction = a;
+                            break;
+                        }
+                    }
+                    Probe.check(offers && relicAction != null
+                                    && relicAction.label.contains(aria.name),
+                            "S416 the ready starter relic right-click is a legal action",
+                            "offers=" + offers + " action="
+                                    + (relicAction == null ? "null" : relicAction.label));
+
+                    int liveHp = AbstractDungeon.getMonsters().monsters.get(0).currentHealth;
+                    int liveCounter = aria.counter;
+                    World w = World.captureLive();
+                    boolean installed = false;
+                    int sandboxHp = -1;
+                    int sandboxCounter = -1;
+                    try {
+                        w.install();
+                        installed = true;
+                        Driver.begin();
+                        Action inside = null;
+                        java.util.List<Action> sandboxLegal = Legal.actions();
+                        for (int i = 0; i < sandboxLegal.size(); i++) {
+                            Action a = sandboxLegal.get(i);
+                            if (a.isRelicClick() && aria.relicId.equals(a.cardId)) {
+                                inside = a;
+                                break;
+                            }
+                        }
+                        if (inside != null) {
+                            Legal.apply(inside);
+                            sandboxHp = AbstractDungeon.getMonsters().monsters.get(0).currentHealth;
+                            for (com.megacrit.cardcrawl.relics.AbstractRelic r
+                                    : AbstractDungeon.player.relics) {
+                                if (r != null && aria.relicId.equals(r.relicId)) {
+                                    sandboxCounter = r.counter;
+                                }
+                            }
+                        }
+                    } finally {
+                        if (installed) {
+                            try {
+                                w.uninstall();
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                    int liveAfterHp =
+                            AbstractDungeon.getMonsters().monsters.get(0).currentHealth;
+                    int liveAfterCounter = aria.counter;
+                    Probe.check(sandboxHp == liveHp - 8 && sandboxCounter == 0,
+                            "S416 the relic right-click applies its real 20% damage in the sandbox",
+                            "hp " + liveHp + " -> sandbox=" + sandboxHp
+                                    + " counter=" + sandboxCounter);
+                    Probe.check(liveAfterHp == liveHp && liveAfterCounter == liveCounter,
+                            "S416 the live relic and monster are untouched by the sandbox click",
+                            "hp=" + liveAfterHp + " counter=" + liveAfterCounter);
+                } catch (Throwable t) {
+                    Probe.check(false, "S416 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { AbstractDungeon.closeCurrentScreen(); } catch (Throwable ignored) {}
+                    try { Gameplay.reset(); } catch (Throwable ignored) {}
+                    try { Driver.end(); } catch (Throwable ignored) {}
+                    try { World.forceRestore(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+
+        Probe.core("S417 2.1.x: terminal death is compared as one dead state", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9417L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Defend_R"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+                    AbstractDungeon.player.currentHealth = 0;
+                    AbstractDungeon.player.isDead = true;
+                    String first = spirepilot.mirror.Digest.ofCurrent();
+                    AbstractDungeon.player.currentBlock = 37;
+                    com.megacrit.cardcrawl.actions.GameActionManager.turn = 99;
+                    AbstractDungeon.player.hand.group.clear();
+                    String second = spirepilot.mirror.Digest.ofCurrent();
+                    Probe.check("|dead".equals(first) && "|dead".equals(second)
+                                    && spirepilot.mirror.Digest.stable(first).equals(
+                                    spirepilot.mirror.Digest.stable(second)),
+                            "S417 a dead player always has the same terminal digest",
+                            "first=" + first + " second=" + second);
+                } catch (Throwable t) {
+                    Probe.check(false, "S417 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { Gameplay.reset(); } catch (Throwable ignored) {}
+                    try { Driver.end(); } catch (Throwable ignored) {}
+                    try { World.forceRestore(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+
+        Probe.core("S418 VUPShionMod custom screens use the manual fallback, never a guessed answer", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    if (spirepilot.mirror.ModStatics.resolve(
+                            "VUPShionMod.ui.TutorialScreen") == null) {
+                        Probe.check(true, "VUPShionMod custom screens are not loaded (skipped)",
+                                "run with -Mods stslib,VUPShionMod");
+                        return;
+                    }
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9418L;
+                    spec.maxHealth = 80;
+                    spec.deck = new String[]{"Strike_R", "Defend_R"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+                    Object custom = Class.forName("VUPShionMod.ui.TutorialScreen$Enum")
+                            .getField("TutorialScreen").get(null);
+                    com.megacrit.cardcrawl.dungeons.AbstractDungeon.CurrentScreen oldScreen =
+                            AbstractDungeon.screen;
+                    boolean oldUp = AbstractDungeon.isScreenUp;
+                    try {
+                        AbstractDungeon.screen =
+                                (com.megacrit.cardcrawl.dungeons.AbstractDungeon.CurrentScreen) custom;
+                        AbstractDungeon.isScreenUp = true;
+                        Probe.check(Gameplay.unknownCombatScreenUpForTest()
+                                        && !Gameplay.engineSettledForTest()
+                                        && !Driver.isAwaitingSelection(),
+                                "S418 an unmodeled custom screen blocks auto execution and asks the player",
+                                "custom=" + custom + " settled=" + Gameplay.engineSettledForTest()
+                                        + " awaiting=" + Driver.isAwaitingSelection());
+                    } finally {
+                        AbstractDungeon.screen = oldScreen;
+                        AbstractDungeon.isScreenUp = oldUp;
+                    }
+                } catch (Throwable t) {
+                    Probe.check(false, "S418 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { AbstractDungeon.closeCurrentScreen(); } catch (Throwable ignored) {}
+                    try { Gameplay.reset(); } catch (Throwable ignored) {}
+                    try { Driver.end(); } catch (Throwable ignored) {}
+                    try { World.forceRestore(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+
         Probe.core("S403 2.0.27: auto-start setting persists and the settings modal isolates clicks", new Runnable(){
             @Override
             public void run() {

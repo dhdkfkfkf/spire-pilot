@@ -144,6 +144,8 @@ public final class TurnPlan {
                     a.actionClass = "fuse";
                 } else if (a.isSplit()) {
                     a.actionClass = "split";
+                } else if (a.isRelicClick()) {
+                    a.actionClass = "relic";
                 } else {
                     a.actionClass = "other";
                 }

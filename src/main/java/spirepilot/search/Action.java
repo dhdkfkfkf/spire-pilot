@@ -25,8 +25,8 @@ public final class Action {
     /** Target monster name, or "" when the action has no target. */
     public final String targetName;
     /**
-     * "card", "potion", "end", "sel" (a picker answer), "noble" / "wand" / "fuse" / "split"
-     * (mod UI effects).
+     * "card", "potion", "end", "sel" (a picker answer), "noble" / "wand" / "fuse" / "split" /
+     * "relic" (mod UI effects or a mod relic right-click).
      */
     public final String kind;
     /** Cards chosen to answer a card-select screen (comma separated ids), or "". */
@@ -595,6 +595,19 @@ public final class Action {
 
     public boolean isWand() {
         return "wand".equals(kind);
+    }
+
+    /**
+     * A VUPShionMod relic right-click effect (for example DimensionSplitterAria). The relic id
+     * travels in cardId; legality and execution live in ShionBridge.
+     */
+    public static Action relicClick(String label, String relicId) {
+        return new Action(-1, -1, 0, -1, label, "", "", "relic", "",
+                relicId == null ? "" : relicId, "");
+    }
+
+    public boolean isRelicClick() {
+        return "relic".equals(kind);
     }
 
     public boolean isFuse() {
