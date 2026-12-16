@@ -707,7 +707,10 @@ public final class Panel {
                 // unreadable. Wrap at a fixed, readable tier instead; never shrink below it.
                 float tier = 0.95f;
                 float maxW = w - 2.0f * pad;
-                float lineBox = PanelLayout.LINE_H * tier * scale;
+                // (player: 建议的字上下太挤): LINE_H alone is exactly one glyph box, so
+                // wrapped lines touched. Add a small leading gap while keeping the band height
+                // derived from the same box, so the bottom strip is still never covered.
+                float lineBox = (PanelLayout.LINE_H + PanelLayout.VENTURE_LINE_GAP) * tier * scale;
                 float vpad = 4.0f * scale;
                 // 2.0.8 (player report 2026-12-12 "建议面板的字展示不完"): the wrap stopped at 12
                 // lines, so a card-reward hint with 实测 + 玩家 + 经验 + 自动 cut the last sections

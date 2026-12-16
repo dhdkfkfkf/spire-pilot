@@ -3648,16 +3648,34 @@ public final class Gameplay {
                     d == null ? 0 : d.confidence,
                     result == null ? "" : result.basis,
                     result == null ? "" : result.unknowns, state);
+            boolean smithUsable = false;
+            if (options != null) {
+                for (int i = 0; i < options.size(); i++) {
+                    spirepilot.venture.CandidateBuilder.CampfireOption o = options.get(i);
+                    if (o != null && o.isSmith() && o.usable) {
+                        smithUsable = true;
+                        break;
+                    }
+                }
+            }
+            int unassessedCards = smithUsable
+                    ? spirepilot.venture.CampfireEvaluator.unassessedUpgradeCount(
+                            deck, AbstractDungeon.actNum)
+                    : 0;
+            String displayReason = result == null ? ""
+                    : spirepilot.venture.CampfireEvaluator.displayReason(
+                            result.reason, unassessedCards);
             if (result == null
                     || result.verdict == spirepilot.venture.VentureAdvisor.Verdict.NO_ADVICE) {
                 ventureFireText = "";
             } else if (result.verdict
                     == spirepilot.venture.VentureAdvisor.Verdict.INDISTINGUISHABLE) {
-                ventureFireText = "副驾驶建议：无法区分（" + result.reason + "；经验判断）";
+                ventureFireText = "副驾驶建议：无法区分\n● 依据：" + displayReason + "；经验判断";
             } else if (d == null || d.choice == null) {
                 ventureFireText = "";
             } else {
-                ventureFireText = "副驾驶建议：" + d.choice + "（" + result.reason + "；经验判断）";
+                ventureFireText = "副驾驶建议：" + d.choice + "\n● 依据：" + displayReason
+                        + "；经验判断";
             }
             if (!ventureFireText.isEmpty()) {
                 String boss = spirepilot.venture.RunPeek.bossText();
@@ -3769,14 +3787,14 @@ public final class Gameplay {
                 ventureShopText = "";
             } else if (result.verdict
                     == spirepilot.venture.VentureAdvisor.Verdict.INDISTINGUISHABLE) {
-                ventureShopText = "副驾驶建议：无法区分（" + result.reason + "；经验判断）";
+                ventureShopText = "副驾驶建议：无法区分\n● 依据：" + result.reason + "；经验判断";
             } else if (result.skip || d == null || d.choice == null) {
-                ventureShopText = "副驾驶建议：不买，攒钱（" + result.reason + "）";
+                ventureShopText = "副驾驶建议：不买，攒钱\n● 依据：" + result.reason;
             } else if ("删牌".equals(d.choice)) {
-                ventureShopText = "副驾驶建议：删一张牌（" + result.reason + "；经验判断）";
+                ventureShopText = "副驾驶建议：删一张牌\n● 依据：" + result.reason + "；经验判断";
             } else {
-                ventureShopText = "副驾驶建议：买 " + d.choice + "（" + result.reason + "；"
-                        + Gameplay.tierWords(d.tier) + "）";
+                ventureShopText = "副驾驶建议：买 " + d.choice + "\n● 依据：" + result.reason + "；"
+                        + Gameplay.tierWords(d.tier);
             }
             ventureShopKey = s;
             ventureShopGold = gold;

@@ -10075,7 +10075,8 @@ public final class Probe {
                 // at 12 lines, dropping the 自动 verdict and the boss line at the bottom.
                 try {
                     float scale = 1.0f;
-                    float lineBox = spirepilot.ui.PanelLayout.LINE_H * 0.95f * scale;
+                    float lineBox = (spirepilot.ui.PanelLayout.LINE_H
+                            + spirepilot.ui.PanelLayout.VENTURE_LINE_GAP) * 0.95f * scale;
                     float vpad = 8.0f * scale;
                     int tall = spirepilot.ui.PanelLayout.ventureMaxLines(1080f, scale, lineBox, vpad);
                     int mid = spirepilot.ui.PanelLayout.ventureMaxLines(864f, scale, lineBox, vpad);
@@ -10092,6 +10093,9 @@ public final class Probe {
                             tall + "/" + mid + "/" + small);
                     Probe.check(maxH > 0.0f && maxH < top,
                             "S380 the band stops above the bottom strip", maxH + " of " + top);
+                    Probe.check(lineBox > spirepilot.ui.PanelLayout.LINE_H * 0.95f * scale,
+                            "S380 wrapped advice lines keep a leading gap instead of touching",
+                            "lineBox=" + lineBox);
                 } catch (Throwable t) {
                     Probe.check(false, "S380 ran without throwing", String.valueOf(t));
                 }
@@ -12258,7 +12262,8 @@ public final class Probe {
                     modOnly.add(new ProbeModCard());
                     String modHint = spirepilot.venture.CampfireEvaluator.upgradeHint(modOnly, 1);
                     Probe.check(modHint.contains("暂无可可靠评估")
-                                    && modHint.contains("Mod测试卡")
+                                    && modHint.contains("未评估卡牌 1 张")
+                                    && !modHint.contains("Mod测试卡")
                                     && !modHint.contains("ProbeModCard"),
                             "S413 a Mod-only Smith grid warns instead of guessing a target",
                             modHint);
@@ -12267,11 +12272,21 @@ public final class Probe {
                     mixed.add(new ProbeModCard());
                     String mixedHint = spirepilot.venture.CampfireEvaluator.upgradeHint(mixed, 1);
                     Probe.check(mixedHint.contains("优先升级") && mixedHint.contains(best.label)
-                                    && mixedHint.contains("另有未评估目标")
-                                    && mixedHint.contains("Mod测试卡")
+                                    && mixedHint.contains("未评估卡牌 1 张")
+                                    && !mixedHint.contains("Mod测试卡")
                                     && !mixedHint.contains("ProbeModCard"),
-                            "S413 mixed Smith grid names the known target and the unassessed Mod target",
+                            "S413 mixed Smith grid names the known target and counts the unassessed Mod target",
                             mixedHint);
+                    String rawReason = "优先升级 打击+（伤害 +3）；未评估：Mod测试卡,另一张";
+                    String shownReason = spirepilot.venture.CampfireEvaluator.displayReason(
+                            rawReason, 2);
+                    Probe.check(shownReason.contains("未评估卡牌 2 张")
+                                    && !shownReason.contains("Mod测试卡")
+                                    && !shownReason.contains("另一张")
+                                    && !shownReason.contains("；未评估：")
+                                    && shownReason.contains("优先升级 打击+"),
+                            "S413 player campfire reason keeps only the unassessed card count",
+                            shownReason);
                 } catch (Throwable t) {
                     Probe.check(false, "S413 ran without throwing", String.valueOf(t));
                 }

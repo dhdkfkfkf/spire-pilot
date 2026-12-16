@@ -348,33 +348,59 @@ public final class CampfireEvaluator {
     }
 
     /**
-     * Compact hint for the Smith card-selection grid. Unknown/mod upgrade targets are named but
-     * never given a guessed score; when only unknown targets exist the hint says so.
+     * Compact hint for the Smith card-selection grid. Unknown/mod upgrade targets are never given
+     * a guessed score; the player-visible hint only shows how many targets are unassessed.
      */
     public static String upgradeHint(List<AbstractCard> deck, int act) {
         List<UpgradeTarget> targets = upgradeTargets(deck, act);
         UpgradeTarget best = bestKnownTarget(targets);
-        List<String> unknown = new ArrayList<String>();
+        int unknownCount = 0;
         for (int i = 0; i < targets.size(); i++) {
             UpgradeTarget t = targets.get(i);
             if (t != null && !t.known) {
-                String label = targetName(t);
-                if (!unknown.contains(label)) {
-                    unknown.add(label);
-                }
+                unknownCount++;
             }
         }
         if (best == null) {
-            if (unknown.isEmpty()) {
+            if (unknownCount == 0) {
                 return "";
             }
-            return "暂无可可靠评估的升级目标（未评估：" + join(unknown, ",") + "）";
+            return "暂无可可靠评估的升级目标（未评估卡牌 " + unknownCount + " 张）";
         }
         String text = "优先升级 " + best.label + "（" + best.notes + "）";
-        if (!unknown.isEmpty()) {
-            text += "；另有未评估目标：" + join(unknown, ",");
+        if (unknownCount > 0) {
+            text += "；未评估卡牌 " + unknownCount + " 张";
         }
         return text;
+    }
+
+    /** Number of deck cards whose upgrade effect has no assessed target (player display count). */
+    public static int unassessedUpgradeCount(List<AbstractCard> deck, int act) {
+        List<UpgradeTarget> targets = upgradeTargets(deck, act);
+        int count = 0;
+        for (int i = 0; i < targets.size(); i++) {
+            UpgradeTarget t = targets.get(i);
+            if (t != null && !t.known) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Player-visible campfire reason: drop the unassessed card/option name list from the text and
+     * keep only the unassessed card count. Structured unknowns stay in {@link DecisionResult}.
+     */
+    public static String displayReason(String reason, int unassessedCards) {
+        String s = reason == null ? "" : reason;
+        int cut = s.lastIndexOf("；未评估：");
+        if (cut >= 0) {
+            s = s.substring(0, cut);
+        }
+        if (unassessedCards > 0) {
+            s += "；未评估卡牌 " + unassessedCards + " 张";
+        }
+        return s;
     }
 
     private static UpgradeTarget bestKnownTarget(List<UpgradeTarget> targets) {

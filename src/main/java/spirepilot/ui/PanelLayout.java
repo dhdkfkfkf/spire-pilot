@@ -81,6 +81,9 @@ public final class PanelLayout {
      */
     public static final float LINE_H = 26.0f;
 
+    /** Extra leading for wrapped out-of-combat advice lines; one glyph box alone touches. */
+    public static final float VENTURE_LINE_GAP = 5.0f;
+
     /** One title line. */
     private static final float HEADER_H = 32.0f;
     /**
