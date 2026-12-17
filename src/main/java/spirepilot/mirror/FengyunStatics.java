@@ -132,6 +132,9 @@ public final class FengyunStatics {
                     + ",hpLost=" + value(state, "hpLostThisTurn")
                     + ",zeroCost=" + value(state, "windCostsZero")
                     + ",harmony=" + harmony()
+                    + ",echo=" + echoLevel(state)
+                    + ",high=" + value(state, "highestHarmonyThisTurn")
+                    + ",qrew=" + value(state, "qiTriggerRewardLevel")
                     + ",lastWind=" + value(state, "lastHarmonyWind")
                     + ",lastCloud=" + value(state, "lastHarmonyCloud")
                     + ",qiPending=" + value(state, "qiTriggerCheckQueued")
@@ -151,6 +154,24 @@ public final class FengyunStatics {
             return v instanceof Number ? String.valueOf(((Number) v).intValue()) : "-";
         } catch (Throwable t) {
             return "-";
+        }
+    }
+
+    /**
+     * Current lingering-echo level: the preserved highest harmony level only while the state says
+     * the echo is active, otherwise 0. Kept separately from harmony= (the real qi threshold) so a
+     * board whose real harmony dropped but whose echo still supplies resonance stays distinct.
+     */
+    private static int echoLevel(Object state) {
+        try {
+            Object echoOn = field(state, "harmonyEcho");
+            if (!(echoOn instanceof Boolean) || !((Boolean) echoOn).booleanValue()) {
+                return 0;
+            }
+            Object high = field(state, "highestHarmonyThisTurn");
+            return high instanceof Number ? ((Number) high).intValue() : 0;
+        } catch (Throwable t) {
+            return -1;
         }
     }
 

@@ -10869,7 +10869,7 @@ public final class Probe {
                             "S391 refreshing harmony with unchanged qi does not trigger",
                             "block=" + p.currentBlock + " hp=" + p.currentHealth);
 
-                    // 5/4 spend 2 cloud -> 5/2: no harmony -> no trigger
+                    // 5/4 spend 2 cloud -> 5/2: leaving harmony settles at the pre-change level 2
                     setWind.invoke(null, 5);
                     setCloud.invoke(null, 4);
                     spirepilot.drive.Driver.drain(200, 400L);
@@ -10878,9 +10878,9 @@ public final class Probe {
                     spendCloud.invoke(null, null, 2);
                     spirepilot.drive.Driver.drain(200, 400L);
                     int l0 = ((Number) levelMethod.invoke(null)).intValue();
-                    Probe.check(l0 == 0 && p.currentBlock == block0 && p.currentHealth == hp0,
-                            "S391 spending two cloud to 5/2 triggers nothing", "level=" + l0
-                                    + " block=" + p.currentBlock + " hp=" + p.currentHealth);
+                    Probe.check(l0 == 0 && p.currentBlock == block0 + 2 && p.currentHealth == hp0 + 2,
+                            "S391 leaving harmony settles at the level before the qi change",
+                            "level=" + l0 + " block=" + p.currentBlock + " hp=" + p.currentHealth);
 
                     // 5/3 gain 1 cloud -> 5/4: level 2 -> +2 block +2 hp
                     setWind.invoke(null, 5);
@@ -11011,6 +11011,176 @@ public final class Probe {
                             "block=" + p.currentBlock + " hp=" + p.currentHealth);
                 } catch (Throwable t) {
                     Probe.check(false, "S391 ran without throwing", String.valueOf(t));
+                }
+            }
+        });
+
+        Probe.core("S420 Fengyun: HarmonyEcho damage reduction and echo/high/qrew digest fields", new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    if (!classPresent("com.fengyun.sts.util.FengyunState")
+                            || spirepilot.mirror.ModStatics.resolve(
+                                    "com.fengyun.sts.powers.HarmonyEchoPower") == null) {
+                        Log.info("  S420 skipped: Fengyun echo classes not loaded");
+                        return;
+                    }
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 42001L;
+                    spec.maxHealth = 200;
+                    spec.startHealth = 100;
+                    spec.ascension = 0;
+                    spec.deck = new String[]{"Strike_R", "Defend_R"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    spec.playerClass = "com.fengyun.sts.characters.Fengyun";
+                    spec.playerClassEnum =
+                            (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass)
+                                    Class.forName("com.fengyun.sts.characters.Fengyun$Enums")
+                                            .getField("FENGYUN").get(null);
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+
+                    Class<?> fs = Class.forName("com.fengyun.sts.util.FengyunState");
+                    java.lang.reflect.Method setWind = fs.getMethod("setWind", int.class);
+                    java.lang.reflect.Method setCloud = fs.getMethod("setCloud", int.class);
+                    java.lang.reflect.Method refreshHarmony = fs.getMethod("refreshHarmony");
+                    java.lang.reflect.Method harmonyLevel = fs.getMethod("harmonyLevel");
+                    java.lang.reflect.Method effectiveHarmonyLevel =
+                            fs.getMethod("effectiveHarmonyLevel");
+                    java.lang.reflect.Method hasHarmonyResonance =
+                            fs.getMethod("hasHarmonyResonance");
+                    com.megacrit.cardcrawl.characters.AbstractPlayer p = AbstractDungeon.player;
+                    AbstractMonster m = AbstractDungeon.getMonsters().monsters.get(0);
+
+                    setWind.invoke(null, 3);
+                    setCloud.invoke(null, 3);
+                    Driver.drain(400, 800L);
+                    refreshHarmony.invoke(null);
+                    Driver.drain(200, 400L);
+                    int level = ((Number) harmonyLevel.invoke(null)).intValue();
+                    com.megacrit.cardcrawl.powers.AbstractPower echo =
+                            p.getPower("fengyun:HarmonyEcho");
+                    String dEcho = spirepilot.mirror.FengyunStatics.digest();
+                    Probe.check(level == 3 && echo != null && echo.amount == 3,
+                            "S420 3/3 builds harmony level 3 with HarmonyEcho amount 3",
+                            "level=" + level + " echo=" + (echo == null ? "null" : echo.amount));
+                    Probe.check(dEcho.contains("harmony=3") && dEcho.contains("echo=3")
+                                    && dEcho.contains("high=3") && dEcho.contains("qrew="),
+                            "S420 echo/high/qrew are in the Fengyun digest",
+                            dEcho);
+
+                    DamageInfo normal = new DamageInfo(m, 20, DamageInfo.DamageType.NORMAL);
+                    normal.applyPowers(m, p);
+                    Probe.check(Math.abs(normal.output - 11.0f) < 0.01f,
+                            "S420 HarmonyEcho amount 3 reduces a 20 NORMAL hit to 11",
+                            "output=" + normal.output);
+                    DamageInfo hpLoss = new DamageInfo(m, 20, DamageInfo.DamageType.HP_LOSS);
+                    hpLoss.applyPowers(m, p);
+                    Probe.check(hpLoss.output == 20.0f,
+                            "S420 HP_LOSS is not reduced by HarmonyEcho", "output=" + hpLoss.output);
+
+                    p.currentBlock = 0;
+                    int hp0 = p.currentHealth;
+                    DamageInfo hit = new DamageInfo(m, 20, DamageInfo.DamageType.NORMAL);
+                    hit.applyPowers(m, p);
+                    AbstractDungeon.actionManager.addToBottom(
+                            new com.megacrit.cardcrawl.actions.common.DamageAction(p, hit,
+                                    com.megacrit.cardcrawl.actions.AbstractGameAction
+                                            .AttackEffect.BLUNT_LIGHT));
+                    Driver.drain(400, 800L);
+                    Probe.check(p.currentHealth == hp0 - 11,
+                            "S420 the real damage action applies the echo reduction",
+                            "hp=" + hp0 + "->" + p.currentHealth);
+
+                    setWind.invoke(null, 1);
+                    setCloud.invoke(null, 1);
+                    Driver.drain(400, 800L);
+                    refreshHarmony.invoke(null);
+                    Driver.drain(200, 400L);
+                    boolean effective = ((Number) effectiveHarmonyLevel.invoke(null)).intValue() == 3;
+                    boolean resonance = Boolean.TRUE.equals(hasHarmonyResonance.invoke(null));
+                    String dLingering = spirepilot.mirror.FengyunStatics.digest();
+                    echo = p.getPower("fengyun:HarmonyEcho");
+                    Probe.check(((Number) harmonyLevel.invoke(null)).intValue() == 0
+                                    && effective && resonance
+                                    && echo != null && echo.amount == 3,
+                            "S420 real harmony 0 still has effective echo level 3",
+                            "digest=" + dLingering + " echo="
+                                    + (echo == null ? "null" : echo.amount));
+                    Probe.check(dLingering.contains("harmony=0")
+                                    && dLingering.contains("echo=3")
+                                    && dLingering.contains("high=3"),
+                            "S420 digest distinguishes real harmony from lingering echo",
+                            dLingering);
+                    DamageInfo echoed = new DamageInfo(m, 20, DamageInfo.DamageType.NORMAL);
+                    echoed.applyPowers(m, p);
+                    Probe.check(Math.abs(echoed.output - 11.0f) < 0.01f,
+                            "S420 lingering echo still reduces damage at real harmony 0",
+                            "output=" + echoed.output);
+
+                    fs.getMethod("beginPlayerTurn").invoke(null);
+                    Driver.drain(200, 400L);
+                    String dReset = spirepilot.mirror.FengyunStatics.digest();
+                    Probe.check(dReset.contains("harmony=0") && dReset.contains("echo=0")
+                                    && dReset.contains("high=0") && dReset.contains("qrew=0")
+                                    && p.getPower("fengyun:HarmonyEcho") == null,
+                            "S420 player-turn reset clears echo/high/qrew and the echo power",
+                            dReset);
+
+                    java.lang.reflect.Method stateMethod = fs.getDeclaredMethod("state");
+                    stateMethod.setAccessible(true);
+                    Object state = stateMethod.invoke(null);
+                    Field qrew = state.getClass().getField("qiTriggerRewardLevel");
+                    qrew.setInt(state, 2);
+                    Probe.check(spirepilot.mirror.FengyunStatics.digest().contains("qrew=2"),
+                            "S420 qrew changes the digest",
+                            spirepilot.mirror.FengyunStatics.digest());
+                    qrew.setInt(state, 0);
+
+                    setWind.invoke(null, 3);
+                    setCloud.invoke(null, 3);
+                    Driver.drain(400, 800L);
+                    refreshHarmony.invoke(null);
+                    Driver.drain(200, 400L);
+                    String liveBefore = spirepilot.mirror.FengyunStatics.digest();
+                    World fork = World.captureLive();
+                    try {
+                        fork.install();
+                        com.megacrit.cardcrawl.characters.AbstractPlayer fp = AbstractDungeon.player;
+                        AbstractMonster fm = AbstractDungeon.getMonsters().monsters.get(0);
+                        DamageInfo fit = new DamageInfo(fm, 20, DamageInfo.DamageType.NORMAL);
+                        fit.applyPowers(fm, fp);
+                        Probe.check(Math.abs(fit.output - 11.0f) < 0.01f
+                                        && spirepilot.mirror.FengyunStatics.digest()
+                                                .contains("echo=3"),
+                                "S420 a fork carries HarmonyEcho and its state fields",
+                                "output=" + fit.output + " digest="
+                                        + spirepilot.mirror.FengyunStatics.digest());
+                        setWind.invoke(null, 1);
+                        setCloud.invoke(null, 1);
+                        Driver.drain(400, 800L);
+                        refreshHarmony.invoke(null);
+                        String forkDigest = spirepilot.mirror.FengyunStatics.digest();
+                        Probe.check(forkDigest.contains("harmony=0")
+                                        && forkDigest.contains("echo=3")
+                                        && forkDigest.contains("high=3"),
+                                "S420 a fork updates echo fields without touching live",
+                                forkDigest);
+                    } finally {
+                        try { fork.uninstall(); } catch (Throwable ignored) {}
+                    }
+                    Probe.check(liveBefore.equals(spirepilot.mirror.FengyunStatics.digest()),
+                            "S420 the fork leaves the live echo state unchanged",
+                            "before=" + liveBefore + " after="
+                                    + spirepilot.mirror.FengyunStatics.digest());
+                } catch (Throwable t) {
+                    Probe.check(false, "S420 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { Gameplay.reset(); } catch (Throwable ignored) {}
+                    try { Driver.end(); } catch (Throwable ignored) {}
+                    try { World.forceRestore(); } catch (Throwable ignored) {}
                 }
             }
         });
