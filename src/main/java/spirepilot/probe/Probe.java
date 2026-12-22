@@ -13203,6 +13203,96 @@ public final class Probe {
             }
         });
 
+        Probe.core("S422 2.1.6: a card that removes itself from hand during use keeps the in-flight queue head",
+                new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    Probe.check(Class.forName("spirepilot.guard.patches.QueueHeadGuardPatch") != null,
+                            "S422 the queue-head compatibility guard is present", "");
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9422L;
+                    spec.maxHealth = 80;
+                    spec.ascension = 0;
+                    spec.deck = new String[]{"Strike_R", "Defend_R"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+
+                    com.megacrit.cardcrawl.cards.CardGroup hand = AbstractDungeon.player.hand;
+                    hand.group.clear();
+                    AbstractDungeon.player.drawPile.group.clear();
+                    AbstractDungeon.player.discardPile.group.clear();
+                    AbstractDungeon.player.exhaustPile.group.clear();
+                    AbstractCard card = new SelfExhaustProbeCard();
+                    hand.group.add(card);
+                    hand.refreshHandLayout();
+
+                    Action play = null;
+                    List<Action> legal = Legal.actions();
+                    for (int i = 0; i < legal.size(); i++) {
+                        Action a = legal.get(i);
+                        if (a.isCard() && "SelfExhaustProbe".equals(a.cardId)) {
+                            play = a;
+                            break;
+                        }
+                    }
+                    Probe.check(play != null,
+                            "S422 Legal offers the self-exhausting probe card",
+                            "actions=" + legal.size() + " hand="
+                                    + Driver.namesOf(AbstractDungeon.player.hand.group));
+
+                    if (play != null) {
+                        World w = World.captureLive();
+                        boolean installed = false;
+                        try {
+                            w.install();
+                            installed = true;
+                            Driver.begin();
+                            Legal.apply(play);
+                            boolean inExhaust = false;
+                            for (int i = 0; i < AbstractDungeon.player.exhaustPile.size(); i++) {
+                                AbstractCard c = AbstractDungeon.player.exhaustPile.group.get(i);
+                                if (c == card || "SelfExhaustProbe".equals(c.cardID)) {
+                                    inExhaust = true;
+                                }
+                            }
+                            Probe.check(!AbstractDungeon.actionManager.usingCard
+                                            && AbstractDungeon.actionManager.cardQueue.isEmpty()
+                                            && inExhaust,
+                                    "S422 playing the self-exhausting card settles instead of "
+                                            + "throwing IndexOutOfBoundsException",
+                                    "usingCard=" + AbstractDungeon.actionManager.usingCard
+                                            + " hand=" + Driver.namesOf(
+                                            AbstractDungeon.player.hand.group)
+                                            + " exhaust=" + Driver.namesOf(
+                                            AbstractDungeon.player.exhaustPile.group)
+                                            + " actions="
+                                            + AbstractDungeon.actionManager.actions.size()
+                                            + " cardQueue="
+                                            + AbstractDungeon.actionManager.cardQueue.size());
+                        } finally {
+                            if (installed) {
+                                try {
+                                    w.uninstall();
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    Probe.check(false, "S422 ran without throwing", String.valueOf(t));
+                } finally {
+                    try { AbstractDungeon.closeCurrentScreen(); } catch (Throwable ignored) {}
+                    try { Gameplay.reset(); } catch (Throwable ignored) {}
+                    try { Driver.end(); } catch (Throwable ignored) {}
+                    try { World.forceRestore(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+
         Probe.core("S403 2.0.27: auto-start setting persists and the settings modal isolates clicks", new Runnable(){
             @Override
             public void run() {
@@ -31511,4 +31601,25 @@ private static void s78Write(File file, String text, long modified) {
             return new ProbeModCard();
         }
     }
+    /** Synthetic self-exhausting card for S422: moves itself to exhaust during use. */
+    private static final class SelfExhaustProbeCard
+            extends com.megacrit.cardcrawl.cards.red.Defend_Red {
+        SelfExhaustProbeCard() {
+            super();
+            this.name = "自耗测试牌";
+            this.cardID = "SelfExhaustProbe";
+        }
+
+        @Override
+        public AbstractCard makeCopy() {
+            return new SelfExhaustProbeCard();
+        }
+
+        @Override
+        public void use(com.megacrit.cardcrawl.characters.AbstractPlayer p,
+                        com.megacrit.cardcrawl.monsters.AbstractMonster m) {
+            p.hand.moveToExhaustPile(this);
+        }
+    }
+
 }

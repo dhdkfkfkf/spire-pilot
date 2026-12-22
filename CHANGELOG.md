@@ -12,6 +12,17 @@ Spire Pilot 的完整版本历史。**每个版本只做一件事**，写清改�
 
 ## 2.1 — 局外决策系统 2.0
 
+### 2.1.7 — 出牌中移动自身卡牌的队列兼容兜底
+
+- **兼容兜底**：部分 Mod 卡牌会在 `use()` 期间把自身或手牌移出（例如梵高《超限解构》号数非 1
+  时消耗全部非 1 手牌）。原版 `CardGroup.resetCardBeforeMoving` 会调用
+  `GameActionManager.removeFromQueue`，把正在处理的 `cardQueue` 队头提前删掉，随后
+  `getNextAction()` 的 `cardQueue.remove(0)` 抛出 `IndexOutOfBoundsException: Index: 0, Size: 0`，
+  搜索分支被丢弃。新增 `QueueHeadGuardPatch`：`usingCard` 为真且待移除牌正是队头时保留队头，
+  由 `getNextAction()` 正常收尾；其余排队牌删除逻辑不变，实机与沙盒一致。
+- **门禁**：新增 S422，用合成自耗牌复现路径，验证搜索动作可执行、队列正常收尾且无引擎异常；
+  `S421+S422` 回归 **17/0**。
+
 ### 2.1.6 — 梵高（Fangao）兼容：号数/色相、调色盘与状态摘要
 
 - **卡牌身份**：`AbstractVincentCard` 的 `currentNumber`（当前号数）与 `hue`（当前色相）已由
