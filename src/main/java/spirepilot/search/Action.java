@@ -26,7 +26,7 @@ public final class Action {
     public final String targetName;
     /**
      * "card", "potion", "end", "sel" (a picker answer), "noble" / "wand" / "fuse" / "split" /
-     * "relic" (mod UI effects or a mod relic right-click).
+     * "palette" / "relic" (mod UI effects or a mod relic right-click).
      */
     public final String kind;
     /** Cards chosen to answer a card-select screen (comma separated ids), or "". */
@@ -99,6 +99,13 @@ public final class Action {
      * (DeferredCardInsert / ShowCardAndAddToHandEffect) that a sandbox never runs.
      */
     public String glyph = "";
+    /**
+     * 梵高 调色盘: the artwork card id chosen when a frenzy palette offers 2~3 collected artworks,
+     * or "" when there is no branch (rational mode, or a pool with 0/1 collected artworks). The
+     * material cards travel in {@link #materials} / {@link #materialUuids} /
+     * {@link #materialPrints} / {@link #materialDisplay}, the same way 字修 合字 carries them.
+     */
+    public String chosenArtwork = "";
 
     /**
      * 1.0.6 (C1): what this decision IS ("attack" / "skill" / "power" / "potion" / "end" / "sel" /
@@ -357,6 +364,7 @@ public final class Action {
         a.materialUuids = materialUuids;
         a.materialDisplay = materialDisplay;
         a.glyph = glyph;
+        a.chosenArtwork = chosenArtwork;
         a.padding = padding;
         return a;
     }
@@ -484,6 +492,7 @@ public final class Action {
         a.materialUuids = materialUuids;
         a.materialDisplay = materialDisplay;
         a.glyph = glyph;
+        a.chosenArtwork = chosenArtwork;
         return a;
     }
 
@@ -509,6 +518,7 @@ public final class Action {
         a.materialUuids = materialUuids;
         a.materialDisplay = materialDisplay;
         a.glyph = glyph;
+        a.chosenArtwork = chosenArtwork;
         a.padding = padding;
         return a;
     }
@@ -619,6 +629,30 @@ public final class Action {
     }
 
     /**
+     * 梵高 调色盘: discard/exhaust the named hand materials and resolve the mod's palette effect.
+     *
+     * <p>Legality, the material rules and the synchronous result live in
+     * {@link spirepilot.mirror.FangaoBridge}; this only names the decision. A frenzy palette whose
+     * artwork pool holds 2~3 collected cards is planned as one action PER candidate artwork, each
+     * carrying its {@link #chosenArtwork} id.
+     */
+    public static Action palette(String label, String materialIds, String materialDisplay,
+                                 String materialUuids, String materialPrints,
+                                 String chosenArtworkId) {
+        Action a = new Action(-1, -1, 0, -1, label, "调色盘", "", "palette");
+        a.materials = materialIds == null ? "" : materialIds;
+        a.materialDisplay = materialDisplay == null ? "" : materialDisplay;
+        a.materialUuids = materialUuids == null ? "" : materialUuids;
+        a.materialPrints = materialPrints == null ? "" : materialPrints;
+        a.chosenArtwork = chosenArtworkId == null ? "" : chosenArtworkId;
+        return a;
+    }
+
+    public boolean isPalette() {
+        return "palette".equals(kind);
+    }
+
+    /**
      * B162 (user m16041): an answer to a selection screen, as a step of its own.
      *
      * @param cardIds card ids of the answer ("" means "confirm what is already selected")
@@ -681,6 +715,13 @@ public final class Action {
 
     @Override
     public String toString() {
+        if ("palette".equals(kind)) {
+            StringBuilder sb = new StringBuilder(label);
+            sb.append(" [materials=").append(materials).append(", artwork=")
+                    .append(chosenArtwork == null || chosenArtwork.isEmpty()
+                            ? "-" : chosenArtwork).append(']');
+            return sb.toString();
+        }
         return label;
     }
 }

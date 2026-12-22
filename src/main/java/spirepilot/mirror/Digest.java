@@ -156,6 +156,13 @@ public final class Digest {
                 if (!shion.isEmpty()) {
                     sb.append(" sh=").append(shion);
                 }
+                // 梵高 (fangao): x/broken/frenzy, thresholds and all per-turn VincentBuffs flags
+                // decide how the next card and palette resolve without living in powers or piles.
+                // Empty unless the mod is loaded and the player is Vincent.
+                String fangao = FangaoBridge.digest();
+                if (!fangao.isEmpty()) {
+                    sb.append(" fg=").append(fangao);
+                }
                 sb.append(" H=").append(pile(p.hand));
                 // 2.0.13: the execution profile annotates temporary cost on the HAND only; see
                 // ofCurrentForExecution(). The search key keeps the old annotations byte-for-byte.
@@ -308,7 +315,7 @@ public final class Digest {
      * misattribute it -- the P0 gate caught exactly that.
      */
     private static final java.util.regex.Pattern PLAYER_KEY = java.util.regex.Pattern.compile(
-            "(?:^|\\s)(hp|b|e|em|st|pw|rl|or|ep|H|D|X|E|np|fern|zx|sz)=");
+            "(?:^|\\s)(hp|b|e|em|st|pw|rl|or|ep|H|D|X|E|np|fern|zx|sz|fg)=");
 
     private static java.util.Map<String, String> playerFields(String segment) {
         java.util.LinkedHashMap<String, String> out = new java.util.LinkedHashMap<String, String>();
@@ -347,7 +354,7 @@ public final class Digest {
                     || "or".equals(key) || "ep".equals(key)) {
                 worst = worse(worst, Diff.RESOURCE);
             } else {
-                // Mod bridges (np/fern/zx/sz) and anything we cannot attribute.
+                // Mod bridges (np/fern/zx/sz/fg) and anything we cannot attribute.
                 worst = worse(worst, Diff.UNKNOWN);
             }
         }

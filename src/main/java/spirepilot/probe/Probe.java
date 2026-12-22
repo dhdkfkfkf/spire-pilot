@@ -12920,6 +12920,289 @@ public final class Probe {
             }
         });
 
+        Probe.core("S421 梵高 (fangao): card identity, digest, palette branches and mirrored statics",
+                new Runnable(){
+            @Override
+            public void run() {
+                try {
+                    if (spirepilot.mirror.ModStatics.resolve("com.fangao.sts.compat.PilotBridge") == null) {
+                        Probe.check(true, "S421 fangao is not enabled on this install (skipped)",
+                                "run with -Mods fangao");
+                        return;
+                    }
+                    List<String> keys = spirepilot.mirror.Statics.mirrorKeys();
+                    Probe.check(keys.contains("com.fangao.sts.state.VincentState#x")
+                                    && keys.contains("com.fangao.sts.state.VincentState#broken")
+                                    && keys.contains("com.fangao.sts.state.VincentState#frenzy")
+                                    && keys.contains("com.fangao.sts.state.VincentBuffs#nextPaletteSingle"),
+                            "S421A Fangao scalar statics are in the mirror",
+                            "keys=" + keys.size());
+                    Probe.check(keys.contains(
+                                    "com.fangao.sts.state.VincentBuffs#nextTurnDiscountCards"),
+                            "S421A nextTurnDiscountCards is mirrored by content", "");
+
+                    Class<?> sketchClass = Class.forName(
+                            "com.fangao.sts.cards.derived.SketchDraft");
+                    AbstractCard s2 = (AbstractCard) sketchClass.getConstructor(int.class)
+                            .newInstance(Integer.valueOf(2));
+                    AbstractCard s7 = (AbstractCard) sketchClass.getConstructor(int.class)
+                            .newInstance(Integer.valueOf(7));
+                    s7.getClass().getMethod("setHue", int.class).invoke(s7, Integer.valueOf(2));
+                    Probe.check(s2.cardID.equals(s7.cardID)
+                                    && !spirepilot.mirror.CardPrint.of(s2)
+                                            .equals(spirepilot.mirror.CardPrint.of(s7))
+                                    && !spirepilot.mirror.CardPrint.stableOf(s2)
+                                            .equals(spirepilot.mirror.CardPrint.stableOf(s7))
+                                    && !spirepilot.mirror.CardPrint.digestOf(s2)
+                                            .equals(spirepilot.mirror.CardPrint.digestOf(s7)),
+                            "S421A CardPrint separates same-id cards by currentNumber/hue",
+                            "a=" + spirepilot.mirror.CardPrint.of(s2)
+                                    + " b=" + spirepilot.mirror.CardPrint.of(s7));
+
+                    Object vEnum = Class.forName("com.fangao.sts.characters.VincentEnums")
+                            .getField("VINCENT").get(null);
+                    Gameplay.reset();
+                    Synthetic.Spec spec = new Synthetic.Spec();
+                    spec.seed = 9420L;
+                    spec.maxHealth = 80;
+                    spec.ascension = 0;
+                    spec.playerClass = "com.fangao.sts.characters.Vincent";
+                    spec.playerClassEnum =
+                            (com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass) vEnum;
+                    spec.deck = new String[]{"fangao:SketchDefense2", "fangao:SketchDefense4"};
+                    spec.monsters = new String[]{
+                            "com.megacrit.cardcrawl.monsters.exordium.JawWorm"};
+                    Synthetic.build(spec, new Synthetic.SyntheticStep());
+                    Driver.drain(4000, 800L);
+
+                    Probe.check(spirepilot.mirror.FangaoBridge.available(),
+                            "S421B the real Vincent player reaches FangaoBridge",
+                            "player=" + AbstractDungeon.player.getClass().getName());
+                    Probe.check(spirepilot.mirror.FangaoBridge.canPalette()
+                                    && !spirepilot.mirror.FangaoBridge.frenzy()
+                                    && spirepilot.mirror.FangaoBridge.paletteRequired() == 2,
+                            "S421B rational palette is legal with required=2",
+                            "can=" + spirepilot.mirror.FangaoBridge.canPalette()
+                                    + " frenzy=" + spirepilot.mirror.FangaoBridge.frenzy()
+                                    + " required=" + spirepilot.mirror.FangaoBridge.paletteRequired());
+                    String d0 = spirepilot.mirror.Digest.ofCurrent();
+                    Probe.check(d0.contains(" fg=x=") && d0.contains("threshold=")
+                                    && d0.contains("nextPaletteSingle=")
+                                    && d0.contains("nextTurnDiscountCards="),
+                            "S421B the digest carries the fg= state segment",
+                            d0);
+
+                    Class<?> defenseClass = Class.forName(
+                            "com.fangao.sts.cards.starter.SketchDefense");
+                    com.megacrit.cardcrawl.cards.CardGroup hand = AbstractDungeon.player.hand;
+                    hand.group.clear();
+                    AbstractDungeon.player.drawPile.group.clear();
+                    AbstractDungeon.player.discardPile.group.clear();
+                    AbstractDungeon.player.exhaustPile.group.clear();
+                    hand.group.add((AbstractCard) defenseClass.getConstructor(int.class)
+                            .newInstance(Integer.valueOf(2)));
+                    hand.group.add((AbstractCard) defenseClass.getConstructor(int.class)
+                            .newInstance(Integer.valueOf(4)));
+                    hand.group.add((AbstractCard) defenseClass.getConstructor(int.class)
+                            .newInstance(Integer.valueOf(6)));
+                    AbstractCard target6 = (AbstractCard) defenseClass.getConstructor(int.class)
+                            .newInstance(Integer.valueOf(6));
+                    hand.group.remove(hand.group.size() - 1);
+                    AbstractDungeon.player.drawPile.group.add(target6);
+                    hand.refreshHandLayout();
+
+                    Action paletteRational = null;
+                    int paletteCount = 0;
+                    List<Action> legal = Legal.actions();
+                    for (int i = 0; i < legal.size(); i++) {
+                        Action a = legal.get(i);
+                        if (a.isPalette()) {
+                            paletteCount++;
+                            if (a.materials.contains("fangao:SketchDefense2")
+                                    && a.materials.contains("fangao:SketchDefense4")
+                                    && a.chosenArtwork.isEmpty()) {
+                                paletteRational = a;
+                            }
+                        }
+                    }
+                    Probe.check(paletteRational != null,
+                            "S421C Legal offers the rational palette for 2+4",
+                            "paletteActions=" + paletteCount + " label="
+                                    + (paletteRational == null ? "-" : paletteRational.label));
+
+                    String liveBefore = spirepilot.mirror.Digest.ofCurrent();
+                    java.lang.reflect.Field discountField = Class.forName(
+                            "com.fangao.sts.state.VincentBuffs")
+                            .getField("nextTurnDiscountCards");
+                    List<?> liveDiscount = (List<?>) discountField.get(null);
+                    int liveDiscountSize = liveDiscount == null ? -1 : liveDiscount.size();
+                    if (paletteRational != null) {
+                        World w = World.captureLive();
+                        boolean installed = false;
+                        try {
+                            w.install();
+                            installed = true;
+                            Driver.begin();
+                            Legal.apply(paletteRational);
+                            boolean got6 = false;
+                            int left = 0;
+                            for (int i = 0; i < AbstractDungeon.player.hand.size(); i++) {
+                                AbstractCard c = AbstractDungeon.player.hand.group.get(i);
+                                if ("fangao:SketchDraft".equals(c.cardID)) {
+                                    // SketchDefense6 keeps its own id; accept either form below.
+                                    got6 = true;
+                                }
+                                if (spirepilot.mirror.FangaoBridge.cardNumber(c) == 6) {
+                                    got6 = true;
+                                }
+                                if ("fangao:SketchDefense2".equals(c.cardID)
+                                        || "fangao:SketchDefense4".equals(c.cardID)) {
+                                    left++;
+                                }
+                            }
+                            Probe.check(left == 0 && got6,
+                                    "S421C rational palette consumed 2+4 and fetched 6",
+                                    "hand=" + Driver.namesOf(AbstractDungeon.player.hand.group));
+                            List<?> sandboxDiscount = (List<?>) discountField.get(null);
+                            if (sandboxDiscount != null) {
+                                try {
+                                    ((List<Object>) sandboxDiscount).add(
+                                            com.megacrit.cardcrawl.helpers.CardLibrary
+                                                    .getCopy("Strike_R"));
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        } finally {
+                            if (installed) {
+                                try {
+                                    w.uninstall();
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        }
+                        Probe.check(AbstractDungeon.player.hand.size() == 2
+                                        && spirepilot.mirror.FangaoBridge.cardNumber(
+                                                target6) == 6,
+                                "S421C the live hand/piles are untouched by the sandbox",
+                                "hand=" + Driver.namesOf(AbstractDungeon.player.hand.group));
+                        List<?> afterDiscount = (List<?>) discountField.get(null);
+                        Probe.check(liveDiscountSize < 0
+                                        || (afterDiscount != null
+                                            && afterDiscount.size() == liveDiscountSize),
+                                "S421D a sandbox nextTurnDiscountCards write does not leak live",
+                                "before=" + liveDiscountSize + " after="
+                                        + (afterDiscount == null ? -1 : afterDiscount.size()));
+                        Probe.check(liveBefore.equals(spirepilot.mirror.Digest.ofCurrent()),
+                                "S421C live digest is unchanged after the sandbox palette",
+                                spirepilot.mirror.Digest.ofCurrent());
+                    }
+
+                    // --- frenzy branch: two colored materials, two collected artworks
+                    hand.group.clear();
+                    AbstractDungeon.player.drawPile.group.clear();
+                    AbstractDungeon.player.discardPile.group.clear();
+                    AbstractDungeon.player.exhaustPile.group.clear();
+                    AbstractCard red = (AbstractCard) defenseClass.getConstructor(int.class)
+                            .newInstance(Integer.valueOf(2));
+                    AbstractCard yellow = (AbstractCard) defenseClass.getConstructor(int.class)
+                            .newInstance(Integer.valueOf(3));
+                    red.getClass().getMethod("setHue", int.class)
+                            .invoke(red, Integer.valueOf(1));
+                    yellow.getClass().getMethod("setHue", int.class)
+                            .invoke(yellow, Integer.valueOf(2));
+                    hand.group.add(red);
+                    hand.group.add(yellow);
+                    hand.refreshHandLayout();
+                    Class.forName("com.fangao.sts.state.VincentState")
+                            .getMethod("enterFrenzy").invoke(null);
+
+                    Class<?> poolClass = Class.forName("com.fangao.sts.state.ArtworkPool");
+                    Object redYellow = poolClass.getMethod("fromHues", int.class, int.class)
+                            .invoke(null, Integer.valueOf(1), Integer.valueOf(2));
+                    Class<?> collClass = Class.forName(
+                            "com.fangao.sts.state.ArtworkCollection");
+                    collClass.getMethod("reset").invoke(null);
+                    List<?> poolIds = (List<?>) Class.forName(
+                            "com.fangao.sts.state.ArtworkRegistry")
+                            .getMethod("ids", poolClass).invoke(null, redYellow);
+                    java.lang.reflect.Method addArt = collClass.getMethod("add", poolClass,
+                            String.class, boolean.class);
+                    String artA = (String) poolIds.get(0);
+                    String artB = (String) poolIds.get(1);
+                    addArt.invoke(null, redYellow, artA, Boolean.FALSE);
+                    addArt.invoke(null, redYellow, artB, Boolean.FALSE);
+
+                    Action choiceA = null;
+                    Action choiceB = null;
+                    List<Action> frenzyLegal = Legal.actions();
+                    for (int i = 0; i < frenzyLegal.size(); i++) {
+                        Action a = frenzyLegal.get(i);
+                        if (a.isPalette() && a.chosenArtwork.equals(artA)) {
+                            choiceA = a;
+                        }
+                        if (a.isPalette() && a.chosenArtwork.equals(artB)) {
+                            choiceB = a;
+                        }
+                    }
+                    Probe.check(choiceA != null && choiceB != null
+                                    && !choiceA.chosenArtwork.equals(choiceB.chosenArtwork),
+                            "S421E a frenzy pool with 2 artworks offers one branch per artwork",
+                            "A=" + (choiceA == null ? "-" : choiceA.label)
+                                    + " B=" + (choiceB == null ? "-" : choiceB.label));
+                    if (choiceA != null) {
+                        World w = World.captureLive();
+                        boolean installed = false;
+                        try {
+                            w.install();
+                            installed = true;
+                            Driver.begin();
+                            Legal.apply(choiceA);
+                            int exhausted = AbstractDungeon.player.exhaustPile.size();
+                            boolean artInHand = false;
+                            for (int i = 0; i < AbstractDungeon.player.hand.size(); i++) {
+                                AbstractCard c = AbstractDungeon.player.hand.group.get(i);
+                                if (artA.equals(c.cardID)) {
+                                    artInHand = true;
+                                }
+                            }
+                            Probe.check(exhausted >= 2 && artInHand,
+                                    "S421E frenzy palette exhausted the materials and added "
+                                            + "the chosen artwork",
+                                    "exhaust=" + exhausted + " hand="
+                                            + Driver.namesOf(AbstractDungeon.player.hand.group));
+                        } finally {
+                            if (installed) {
+                                try {
+                                    w.uninstall();
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                        }
+                        Probe.check(AbstractDungeon.player.hand.size() == 2
+                                        && AbstractDungeon.player.exhaustPile.size() == 0,
+                                "S421E live frenzy hand/piles are untouched", "");
+                    }
+                } catch (Throwable t) {
+                    Probe.check(false, "S421 ran without throwing", String.valueOf(t));
+                } finally {
+                    try {
+                        Class.forName("com.fangao.sts.state.ArtworkCollection")
+                                .getMethod("reset").invoke(null);
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        Class.forName("com.fangao.sts.state.VincentState")
+                                .getMethod("resetForBattle").invoke(null);
+                    } catch (Throwable ignored) {
+                    }
+                    try { AbstractDungeon.closeCurrentScreen(); } catch (Throwable ignored) {}
+                    try { Gameplay.reset(); } catch (Throwable ignored) {}
+                    try { Driver.end(); } catch (Throwable ignored) {}
+                    try { World.forceRestore(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+
         Probe.core("S403 2.0.27: auto-start setting persists and the settings modal isolates clicks", new Runnable(){
             @Override
             public void run() {

@@ -8,6 +8,7 @@ import com.megacrit.cardcrawl.potions.PotionSlot;
 import spirepilot.drive.Driver;
 import spirepilot.mirror.FgoNoble;
 import spirepilot.mirror.FernWand;
+import spirepilot.mirror.FangaoBridge;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -149,6 +150,7 @@ public final class Legal {
                 out.add(Action.relicClick(shionRelics.get(i)[0], shionRelics.get(i)[1]));
             }
             addZixiuActions(out, hand);
+            addPaletteActions(out, hand);
             out.add(Action.endTurn());
         } catch (Throwable t) {
             return ActionGenerationResult.incomplete(out,
@@ -274,6 +276,106 @@ public final class Legal {
                     sb.append(c.cardID);
                     break;
             }
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 梵高 调色盘: every legal material set, one branch per possible result.
+     *
+     * <p>The palette is free and has no per-turn cap, but every use consumes materials, so it is
+     * offered at every decision node where enough materials remain and the search's own state
+     * dedupe/depth limits stop the repetition. A frenzy pool with 2~3 collected artworks yields
+     * one action per candidate artwork (each carrying its id in {@code chosenArtwork}); rational
+     * mode and 0/1-entry pools yield one action with no choice.
+     */
+    private static void addPaletteActions(List<Action> out, List<AbstractCard> hand) {
+        if (!FangaoBridge.canPalette()) {
+            return;
+        }
+        int required = FangaoBridge.paletteRequired();
+        if (required < 1) {
+            return;
+        }
+        boolean frenzyMode = FangaoBridge.frenzy();
+        List<AbstractCard> materials = new ArrayList<AbstractCard>();
+        for (int i = 0; i < hand.size(); i++) {
+            AbstractCard c = hand.get(i);
+            if (c != null && FangaoBridge.isPaletteMaterial(c, frenzyMode)) {
+                materials.add(c);
+            }
+        }
+        if (materials.size() < required) {
+            return;
+        }
+        int budget = Math.max(0, Limits.combos());
+        if (budget <= 0) {
+            return;
+        }
+        // Dedupe at the leaf by the multiset of card prints: two physically identical copies are
+        // interchangeable to the game, while keeping every physical card in the material list above
+        // still allows picking two identical copies when the palette asks for two.
+        Set<String> seenPicks = new LinkedHashSet<String>();
+        addPalettePicks(out, materials, required, 0, new ArrayList<AbstractCard>(), seenPicks,
+                budget, 0, frenzyMode);
+    }
+
+    private static int addPalettePicks(List<Action> out, List<AbstractCard> materials, int need,
+                                       int from, List<AbstractCard> pick, Set<String> seenPicks,
+                                       int budget, int added, boolean frenzyMode) {
+        if (added >= budget) {
+            return added;
+        }
+        if (need == 0) {
+            String sig = palettePickSignature(pick);
+            if (!seenPicks.add(sig)) {
+                return added;
+            }
+            List<String> choices = frenzyMode
+                    ? FangaoBridge.paletteChoices(pick)
+                    : java.util.Collections.<String>emptyList();
+            String display = joined(pick, CardField.NAME);
+            String ids = joined(pick, CardField.ID);
+            String uuids = joined(pick, CardField.UUID);
+            String prints = printsOf(pick);
+            if (frenzyMode && !choices.isEmpty()) {
+                for (int i = 0; i < choices.size() && added < budget; i++) {
+                    String choice = choices.get(i);
+                    out.add(Action.palette("调色盘：" + display + " → " + choice, ids, display,
+                            uuids, prints, choice));
+                    ++added;
+                }
+            } else {
+                out.add(Action.palette("调色盘：" + display, ids, display, uuids, prints, ""));
+                ++added;
+            }
+            return added;
+        }
+        for (int i = from; i <= materials.size() - need; i++) {
+            pick.add(materials.get(i));
+            added = addPalettePicks(out, materials, need - 1, i + 1, pick, seenPicks, budget,
+                    added, frenzyMode);
+            pick.remove(pick.size() - 1);
+            if (added >= budget) {
+                break;
+            }
+        }
+        return added;
+    }
+
+    /** Canonical order-independent identity of one material pick. */
+    private static String palettePickSignature(List<AbstractCard> pick) {
+        List<String> prints = new ArrayList<String>(pick.size());
+        for (int i = 0; i < pick.size(); i++) {
+            prints.add(spirepilot.mirror.CardPrint.of(pick.get(i)));
+        }
+        java.util.Collections.sort(prints);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < prints.size(); i++) {
+            if (i > 0) {
+                sb.append((char) 1);
+            }
+            sb.append(prints.get(i));
         }
         return sb.toString();
     }
@@ -515,6 +617,13 @@ public final class Legal {
             }
             return Driver.drain();
         }
+        if (a.isPalette()) {
+            if (!FangaoBridge.usePalette(a)) {
+                throw new ReplayException("the line cannot be replayed: " + describe(a)
+                        + " -- the palette materials are no longer in hand");
+            }
+            return Driver.drain();
+        }
         if (a.isFuse()) {
             // The bridge consumes the materials and either writes the word synchronously or opens
             // the mod's chooser (which drain reports as a waiting selection, answered next step).
@@ -674,6 +783,9 @@ public final class Legal {
         // while the real step was 结束回合.
         if (a.isEndTurn()) {
             return "结束回合";
+        }
+        if (a.isPalette()) {
+            return a.toString();
         }
         if (a.isNoble() || a.isWand() || a.isRelicClick() || a.isFuse() || a.isSplit()) {
             return a.label;

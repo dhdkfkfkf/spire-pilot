@@ -321,7 +321,8 @@ public final class Worker {
         // A 合字 step carries no id and no choice, so without its own tail two different material
         // sets would encode identically and the replay would take whichever came first. Prints use
         // '|', so the tail is a hash of them, separated by \u0001 (never part of any field).
-        String tail = a.isFuse() ? "\u0001" + fuseKey(a) : "";
+        String tail = a.isFuse() ? "\u0001" + fuseKey(a)
+                : a.isPalette() ? "\u0001" + paletteKey(a) : "";
         return a.kind + "|" + a.handIndex + "|" + a.targetIndex + "|" + a.energyOnUse + "|"
                 + a.potionSlot + "|" + a.cardId + "|" + a.choice + tail;
     }
@@ -329,6 +330,11 @@ public final class Worker {
     /** The identity of one fuse decision: which cards it consumes and which word it writes. */
     private static String fuseKey(Action a) {
         return Integer.toHexString((a.materialPrints + "\u0001" + a.glyph).hashCode());
+    }
+
+    /** The identity of one palette decision: which materials it consumes and which artwork it picks. */
+    private static String paletteKey(Action a) {
+        return Integer.toHexString((a.materialPrints + "\u0001" + a.chosenArtwork).hashCode());
     }
 
     /**
@@ -429,6 +435,9 @@ public final class Worker {
                 continue;
             }
             if (a.isFuse() && !fuseKey(a).equals(tail)) {
+                continue;
+            }
+            if (a.isPalette() && !paletteKey(a).equals(tail)) {
                 continue;
             }
             return a;

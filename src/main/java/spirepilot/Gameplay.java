@@ -19,6 +19,7 @@ import spirepilot.drive.Driver;
 import spirepilot.mirror.Cloner;
 import spirepilot.mirror.Digest;
 import spirepilot.mirror.FgoNoble;
+import spirepilot.mirror.FangaoBridge;
 import spirepilot.mirror.FernWand;
 import spirepilot.mirror.RenderState;
 import spirepilot.mirror.VfxGuard;
@@ -5811,6 +5812,22 @@ public final class Gameplay {
                 Log.info("step relic: " + action.label);
                 return true;
             }
+            if (action.isPalette()) {
+                // 梵高: the same synchronous bridge the sandbox uses. Never clicks the HUD palette
+                // button and never relies on ShowCardAndAddToHandEffect (the sandbox does not
+                // render effectList), so the live hand gets exactly the cards the search predicted.
+                if (!FangaoBridge.usePalette(action)) {
+                    Gameplay.fail("调色盘做不了（材料不在手上了）");
+                    return false;
+                }
+                lastActionAtMs = now();
+                Log.info("step palette: " + action.label + " materials=" + action.materials
+                        + " artwork=" + (action.chosenArtwork == null
+                                || action.chosenArtwork.isEmpty() ? "-" : action.chosenArtwork)
+                        + " x=" + FangaoBridge.x() + " broken=" + FangaoBridge.broken()
+                        + " frenzy=" + FangaoBridge.frenzy());
+                return true;
+            }
             if (action.isFuse()) {
                 // 字修: the same bridge the sandbox uses, so the live fight consumes/resolves
                 // exactly what the plan simulated. A multi-result set ends on the mod's chooser;
@@ -6144,6 +6161,9 @@ public final class Gameplay {
             return AbstractDungeon.player != null && AbstractDungeon.player.potions != null
                     && first.action.potionSlot >= 0
                     && first.action.potionSlot < AbstractDungeon.player.potions.size();
+        }
+        if (first.action.isPalette()) {
+            return FangaoBridge.materialsAvailable(first.action);
         }
         return Gameplay.liveCardFor(first.action) != null;
     }

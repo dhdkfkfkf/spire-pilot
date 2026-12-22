@@ -144,6 +144,9 @@ public final class TurnPlan {
                     a.actionClass = "fuse";
                 } else if (a.isSplit()) {
                     a.actionClass = "split";
+                } else if (a.isPalette()) {
+                    // 梵高 调色盘: free material conversion, same treatment as 合字/拆字.
+                    a.actionClass = "palette";
                 } else if (a.isRelicClick()) {
                     a.actionClass = "relic";
                 } else {

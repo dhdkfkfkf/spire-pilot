@@ -12,6 +12,32 @@ Spire Pilot 的完整版本历史。**每个版本只做一件事**，写清改�
 
 ## 2.1 — 局外决策系统 2.0
 
+### 2.1.6 — 梵高（Fangao）兼容：号数/色相、调色盘与状态摘要
+
+- **卡牌身份**：`AbstractVincentCard` 的 `currentNumber`（当前号数）与 `hue`（当前色相）已由
+  `CardPrint.of()/stableOf()/digestOf()` 自动纳入卡牌打印；同 ID 不同号数/色相的牌不再被当成
+  同一张，`fangao:SketchDraft` 等克隆与回放可按真实状态区分。
+- **状态镜像与摘要**：新增 `FangaoBridge`，优先反射调用梵高模组的
+  `com.fangao.sts.compat.PilotBridge`，并保留直接读取 `VincentState` / `VincentBuffs` /
+  `PaletteAction` 的兜底（桥接方法异常或旧版缺失时继续走直接反射）。`Digest` 新增 `fg=`
+  片段，记录 `x`、`broken`、`frenzy`、阈值、调色盘需求数量、影响后续结算的 `VincentState` /
+  `VincentBuffs` 标量（显式白名单，避免以后新增 UI/计时字段自动进入摘要造成误漂移），以及
+  `nextTurnDiscountCards` 中等待次回合减费的卡牌打印；Mod 不存在或不是梵高时原版摘要保持不变。
+- **容器隔离**：`VincentBuffs.nextTurnDiscountCards` 注册为按世界深拷贝的静态容器，沙盒中的
+  次回合减费不会写回实机，也不会在分支间串线。`VincentState.PLAY_STACK` /
+  `FRENZY_PLAYED` 为出牌期临时容器，当前运行未观察到跨沙盒残留，暂不加入镜像。
+- **调色盘动作**：新增 `Action.palette(...)` / `isPalette()`，`Legal` 在梵高、战斗中、
+  `WAITING_ON_USER`、未结束回合并无界面时按 `paletteRequired()` 枚举材料组合：理性按号数、
+  狂热按色相；狂热池有 2~3 张收藏时每个候选著作牌生成独立分支。`Legal.apply` / `Gameplay`
+  通过桥接方法同步结算（不经 HUD 点击，不依赖 `ShowCardAndAddToHandEffect`），直接写入
+  手牌/弃牌堆/消耗堆并处理《调墨取样》《调色增幅》《颜料沉淀》；`TurnPlan` 与 `Worker` 同步
+  识别调色盘动作。`NumberChoiceCard` / `ColorChoiceCard` 不注册进 `CardLibrary`，现有选择
+  匹配按候选组/卡牌打印识别。
+- **门禁**：新增 S421 覆盖静态镜像键、同 ID 不同号数/色相打印、`fg=` 摘要、理性调色盘
+  弃牌取同号牌、狂热多著作分支、次回合减费容器隔离与实机摘要不变；`-Mode modchar -Mods
+  "fangao,stslib"` 梵高合成战斗 `replay=8/8 live=match=8/8`，`-Mode coverage -Mods
+  "fangao,stslib"` 正常识别 104 张 Mod 卡。
+
 ### 2.1.5 — 风云 1.0.28：余韵减伤与新状态摘要兼容
 
 - **余韵减伤**：`HarmonyEchoPower` 是标准玩家 Power，沙盒克隆随玩家对象图携带，

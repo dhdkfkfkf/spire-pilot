@@ -223,6 +223,11 @@ public final class Statics {
             // original card. StaticWatch named it as a leaked write; branching over it keeps
             // compiled function cards reproducible.
             {"automaton.FunctionHelper", "cardModsInfo"},
+            // 梵高 (fangao) 《画布折叠》: cards that get a cost discount next turn. A static-final
+            // List<AbstractCard>; deep-copied with the hand cloner so a sandboxed next-turn discount
+            // can neither leak into the live game nor be shared between sibling forks. The card
+            // elements keep identity with the cloned hand because the same cloner does the pass.
+            {"com.fangao.sts.state.VincentBuffs", "nextTurnDiscountCards"},
     };
 
     /**
